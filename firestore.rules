@@ -1,0 +1,19 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // السماح بالقراءة والكتابة لغرف لعبة "أسئلة وزارية" وجميع المجموعات الفرعية (players وغيرها)
+    match /couples_rooms/{roomCode} {
+      allow read, write: if true;
+
+      match /{document=**} {
+        allow read, write: if true;
+      }
+    }
+
+    // منع الوصول لأي مجموعات أخرى غير مصرح بها افتراضياً
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

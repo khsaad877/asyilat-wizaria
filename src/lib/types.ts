@@ -1,0 +1,120 @@
+import type { Timestamp } from "firebase/firestore";
+
+export type PlayerId = "p1" | "p2";
+export type PlayerRole = "host" | "guest";
+export type RoomStatus = "waiting" | "active";
+
+export type GameMode =
+  | "menu"
+  | "xo"
+  | "who_is_more"
+  | "would_you_rather"
+  | "truth_dare"
+  | "memory"
+  | "mind_meld";
+
+export interface RoomScores {
+  p1: number;
+  p2: number;
+  matchCount: number;
+}
+
+export interface PlayerDoc {
+  name: string;
+  role: PlayerRole;
+  isReady: boolean;
+  lastAnswer: string | null;
+  joinedAt: Timestamp | null;
+}
+
+export type XOCell = "X" | "O" | null;
+
+export interface XOGameState {
+  board: XOCell[];
+  winner: "X" | "O" | "draw" | null;
+  winningLine: number[] | null;
+  xoWins: {
+    p1: number;
+    p2: number;
+    draws: number;
+  };
+  starter: PlayerId;
+}
+
+export interface SecretVoteGameState {
+  questionIndex: number;
+  order: number[];
+  roundNumber: number;
+  matchScoredForRound: number;
+}
+
+export interface TruthDareGameState {
+  selectedType: "truth" | "dare" | null;
+  cardId: string | null;
+  cardText: string | null;
+  usedTruthIds: string[];
+  usedDareIds: string[];
+  cardStatus: "picking" | "revealed";
+  lastActionNote: string | null;
+}
+
+export interface MemoryCard {
+  id: number;
+  symbolId: string;
+  isFlipped: boolean;
+  isMatched: boolean;
+  matchedBy: PlayerId | null;
+}
+
+export interface MemoryMetaState {
+  flippedIndices: number[];
+  isLocked: boolean;
+  lockedAt: number | null;
+  memoryScores: {
+    p1: number;
+    p2: number;
+  };
+  winner: PlayerId | "draw" | null;
+  lastMatchBy: PlayerId | null;
+}
+
+export interface MindMeldGameState {
+  questionIndex: number;
+  order: number[];
+  roundNumber: number;
+  awardedForRound: number;
+}
+
+export interface RoomGameState {
+  // Stored directly at gameState.skipsLeft so Truth or Dare skips survive refreshes
+  skipsLeft: {
+    p1: number;
+    p2: number;
+  };
+  // Stored directly at gameState.cards (shuffled once on the Host) for Memory Match
+  cards?: MemoryCard[];
+  memoryMeta?: MemoryMetaState;
+  xo?: XOGameState;
+  who_is_more?: SecretVoteGameState;
+  would_you_rather?: SecretVoteGameState;
+  truth_dare?: TruthDareGameState;
+  mind_meld?: MindMeldGameState;
+}
+
+export interface RoomDoc {
+  hostName: string;
+  guestCode: string;
+  status: RoomStatus;
+  mode: GameMode;
+  currentTurn: PlayerId;
+  scores: RoomScores;
+  gameState: RoomGameState;
+  updatedAt: Timestamp | null;
+}
+
+export interface StoredSession {
+  role: PlayerId;
+  name: string;
+  roomCode: string;
+  savedAt: number;
+}
