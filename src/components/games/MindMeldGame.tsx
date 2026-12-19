@@ -175,6 +175,7 @@ export default function MindMeldGame({
           isHost={isHost}
           timer={room.gameState.timer}
           roundCompleted={bothRevealed}
+          isRoomPaused={Boolean(room.isPaused)}
         />
       )}
 

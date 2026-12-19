@@ -164,6 +164,7 @@ export default function WhoIsMoreGame({
           isHost={isHost}
           timer={room.gameState.timer}
           roundCompleted={bothRevealed}
+          isRoomPaused={Boolean(room.isPaused)}
         />
       )}
 

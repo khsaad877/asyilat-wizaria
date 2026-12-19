@@ -3,12 +3,14 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
   query,
   runTransaction,
   serverTimestamp,
+  setDoc,
   updateDoc,
   writeBatch,
   type Unsubscribe,
@@ -23,6 +25,9 @@ import {
 } from "./modeData";
 import { getQuestionBucketKey } from "./usedQuestions";
 import type {
+  CallDoc,
+  CallSdpPayload,
+  CallStatus,
   ChatMessageDoc,
   CustomTruthDareItem,
   CustomWyrItem,
@@ -32,6 +37,7 @@ import type {
   MindMeldGameState,
   PlayerDoc,
   PlayerId,
+  PresenceStatus,
   QuestionCategory,
   QuickReactionDoc,
   RoomDoc,
@@ -76,6 +82,24 @@ function getReactionsColRef(roomCode: string) {
 
 function getMessagesColRef(roomCode: string) {
   return collection(getDb(), ROOMS_COLLECTION, roomCode, "messages");
+}
+
+function getActiveCallRef(roomCode: string) {
+  return doc(getDb(), ROOMS_COLLECTION, roomCode, "calls", "active");
+}
+
+function getCallCandidatesColRef(
+  roomCode: string,
+  bucket: "callerCandidates" | "calleeCandidates"
+) {
+  return collection(
+    getDb(),
+    ROOMS_COLLECTION,
+    roomCode,
+    "calls",
+    "active",
+    bucket
+  );
 }
 
 function generateFourDigitCode(): string {
@@ -1785,18 +1809,21 @@ export async function sendChatAudioMessage(
   senderRole: PlayerId,
   senderName: string,
   audioDataUrl: string,
-  audioDurationSec: number
+  audioDurationSec: number,
+  audioMimeType = "audio/mp4"
 ): Promise<void> {
-  if (!audioDataUrl.startsWith("data:audio/")) {
-    throw new Error("صيغة المقطع الصوتي غير مدعومة");
+  if (!audioDataUrl.startsWith("data:")) {
+    throw new Error("تعذر قراءة بيانات المقطع الصوتي");
   }
-  if (audioDataUrl.length > 820_000) {
-    throw new Error("حجم الرسالة الصوتية كبير جداً، حاول تسجيل مقطع أقصر");
+  // Keep well under Firestore's 1MB document limit (~720KB max Base64 payload)
+  if (audioDataUrl.length > 740_000) {
+    throw new Error("حجم الرسالة الصوتية كبير جداً، سجّل رسالة أقصر (حتى 15 ثانية)");
   }
   await addDoc(getMessagesColRef(roomCode), {
     type: "audio",
     audioDataUrl,
-    audioDurationSec: Math.max(1, Math.min(20, Math.round(audioDurationSec))),
+    audioMimeType,
+    audioDurationSec: Math.max(1, Math.min(15, Math.round(audioDurationSec))),
     senderRole,
     senderName,
     clientTs: Date.now(),
@@ -1829,6 +1856,7 @@ export function subscribeToChatMessages(
             type: d.type,
             text: d.text,
             audioDataUrl: d.audioDataUrl,
+            audioMimeType: d.audioMimeType,
             audioDurationSec: d.audioDurationSec,
             senderRole: d.senderRole,
             senderName: d.senderName ?? "",
@@ -1948,4 +1976,197 @@ export async function updatePlayerReady(
   isReady: boolean
 ): Promise<void> {
   await updateDoc(getPlayerRef(roomCode, playerId), { isReady });
+}
+
+// ============================================================
+// PAUSE / RESUME GAME (SYNCED WITH ROUND TIMER)
+// ============================================================
+export async function toggleRoomPause(
+  roomCode: string,
+  paused: boolean,
+  actorName?: string,
+  actorRole?: PlayerId
+): Promise<void> {
+  const db = getDb();
+  const roomRef = getRoomRef(roomCode);
+
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(roomRef);
+    if (!snap.exists()) return;
+    const room = snap.data() as RoomDoc;
+
+    const updatePayload: Record<string, unknown> = {
+      isPaused: paused,
+      pausedBy: paused ? actorName ?? null : null,
+      pausedByRole: paused ? actorRole ?? null : null,
+      updatedAt: serverTimestamp(),
+    };
+
+    const timer = room.gameState.timer;
+    if (timer && timer.enabled) {
+      if (paused && timer.isRunning && timer.startedAtMs !== null) {
+        const elapsed = Math.max(0, (Date.now() - timer.startedAtMs) / 1000);
+        const remaining = Math.max(0, timer.remainingSec - elapsed);
+        updatePayload["gameState.timer"] = {
+          ...timer,
+          isRunning: false,
+          startedAtMs: null,
+          remainingSec: remaining,
+        };
+      } else if (!paused && !timer.isRunning && timer.remainingSec > 0) {
+        updatePayload["gameState.timer"] = {
+          ...timer,
+          isRunning: true,
+          startedAtMs: Date.now(),
+        };
+      }
+    }
+
+    tx.update(roomRef, updatePayload);
+  });
+}
+
+// ============================================================
+// PRESENCE & AWAY TRACKING (online | away)
+// ============================================================
+export async function updatePlayerPresence(
+  roomCode: string,
+  playerId: PlayerId,
+  presence: PresenceStatus
+): Promise<void> {
+  try {
+    await setDoc(
+      getPlayerRef(roomCode, playerId),
+      {
+        presence,
+        lastSeenAt: Date.now(),
+      },
+      { merge: true }
+    );
+  } catch {
+    // Ignore transient network errors when tab is backgrounding/closing
+  }
+}
+
+// ============================================================
+// WEBRTC VOICE & VIDEO CALL SIGNALING (Firestore `calls/active`)
+// ============================================================
+async function clearStaleCallCandidates(roomCode: string): Promise<void> {
+  try {
+    const db = getDb();
+    const [callerSnap, calleeSnap] = await Promise.all([
+      getDocs(getCallCandidatesColRef(roomCode, "callerCandidates")),
+      getDocs(getCallCandidatesColRef(roomCode, "calleeCandidates")),
+    ]);
+    const batch = writeBatch(db);
+    callerSnap.forEach((d) => batch.delete(d.ref));
+    calleeSnap.forEach((d) => batch.delete(d.ref));
+    if (!callerSnap.empty || !calleeSnap.empty) {
+      await batch.commit();
+    }
+  } catch {
+    // Non-fatal cleanup
+  }
+}
+
+export async function startCallSignal(
+  roomCode: string,
+  call: CallDoc
+): Promise<void> {
+  await clearStaleCallCandidates(roomCode);
+  await setDoc(getActiveCallRef(roomCode), {
+    ...call,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function answerCallSignal(
+  roomCode: string,
+  callId: string,
+  answer: CallSdpPayload
+): Promise<void> {
+  const db = getDb();
+  const ref = getActiveCallRef(roomCode);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) return;
+    const current = snap.data() as CallDoc;
+    if (current.callId !== callId) return;
+    tx.update(ref, {
+      status: "connected" as CallStatus,
+      answer,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+export async function updateCallStatusSignal(
+  roomCode: string,
+  callId: string,
+  status: "ended" | "rejected"
+): Promise<void> {
+  const db = getDb();
+  const ref = getActiveCallRef(roomCode);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) return;
+    const current = snap.data() as CallDoc;
+    if (current.callId !== callId) return;
+    tx.update(ref, {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+export async function addCallIceCandidate(
+  roomCode: string,
+  bucket: "callerCandidates" | "calleeCandidates",
+  callId: string,
+  candidate: RTCIceCandidateInit
+): Promise<void> {
+  await addDoc(getCallCandidatesColRef(roomCode, bucket), {
+    callId,
+    candidate,
+    createdAt: serverTimestamp(),
+  });
+}
+
+export function subscribeToActiveCall(
+  roomCode: string,
+  onCall: (call: CallDoc | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    getActiveCallRef(roomCode),
+    (snap) => {
+      if (!snap.exists()) {
+        onCall(null);
+        return;
+      }
+      onCall(snap.data() as CallDoc);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+export function subscribeToCallCandidates(
+  roomCode: string,
+  bucket: "callerCandidates" | "calleeCandidates",
+  callId: string,
+  onCandidate: (candidate: RTCIceCandidateInit) => void
+): Unsubscribe {
+  return onSnapshot(getCallCandidatesColRef(roomCode, bucket), (snap) => {
+    snap.docChanges().forEach((change) => {
+      if (change.type === "added") {
+        const d = change.doc.data() as {
+          callId?: string;
+          candidate?: RTCIceCandidateInit;
+        };
+        if (d.callId === callId && d.candidate) {
+          onCandidate(d.candidate);
+        }
+      }
+    });
+  });
 }

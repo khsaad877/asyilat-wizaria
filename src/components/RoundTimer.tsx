@@ -16,6 +16,7 @@ interface RoundTimerProps {
   isHost: boolean;
   timer?: RoundTimerState;
   roundCompleted: boolean;
+  isRoomPaused?: boolean;
 }
 
 function computeDisplaySeconds(
@@ -39,6 +40,7 @@ export default function RoundTimer({
   isHost,
   timer,
   roundCompleted,
+  isRoomPaused = false,
 }: RoundTimerProps) {
   const effectiveTimer = timer ?? createDefaultTimer(15, false);
   const [nowMs, setNowMs] = useState<number | null>(null);
@@ -48,7 +50,12 @@ export default function RoundTimer({
   const expiredNotifiedRef = useRef<boolean>(false);
 
   useEffect(() => {
-    if (!effectiveTimer.enabled || !effectiveTimer.isRunning || roundCompleted) {
+    if (
+      !effectiveTimer.enabled ||
+      !effectiveTimer.isRunning ||
+      roundCompleted ||
+      isRoomPaused
+    ) {
       return;
     }
     const id = window.setInterval(() => {
@@ -60,14 +67,21 @@ export default function RoundTimer({
     effectiveTimer.isRunning,
     effectiveTimer.startedAtMs,
     roundCompleted,
+    isRoomPaused,
   ]);
 
-  const secondsLeft = roundCompleted
-    ? computeDisplaySeconds({ ...effectiveTimer, isRunning: false }, nowMs)
-    : computeDisplaySeconds(effectiveTimer, nowMs);
+  const secondsLeft =
+    roundCompleted || isRoomPaused
+      ? computeDisplaySeconds({ ...effectiveTimer, isRunning: false }, nowMs)
+      : computeDisplaySeconds(effectiveTimer, nowMs);
 
   useEffect(() => {
-    if (!effectiveTimer.enabled || !effectiveTimer.isRunning || roundCompleted) {
+    if (
+      !effectiveTimer.enabled ||
+      !effectiveTimer.isRunning ||
+      roundCompleted ||
+      isRoomPaused
+    ) {
       lastTickSecRef.current = null;
       if (secondsLeft > 0) expiredNotifiedRef.current = false;
       return;
@@ -89,6 +103,7 @@ export default function RoundTimer({
     effectiveTimer.enabled,
     effectiveTimer.isRunning,
     roundCompleted,
+    isRoomPaused,
     secondsLeft,
   ]);
 
@@ -257,9 +272,11 @@ export default function RoundTimer({
               >
                 {roundCompleted
                   ? "اكتملت الإجابات ✓"
-                  : isExpired
-                    ? "انتهى الوقت! ⏰"
-                    : `${secondsLeft} ثانية`}
+                  : isRoomPaused
+                    ? `متوقف مؤقتاً (${secondsLeft}ث) ⏸`
+                    : isExpired
+                      ? "انتهى الوقت! ⏰"
+                      : `${secondsLeft} ثانية`}
               </div>
             )}
           </div>

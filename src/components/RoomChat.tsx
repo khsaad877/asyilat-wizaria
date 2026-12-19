@@ -1,15 +1,17 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   MessageCircle,
   Mic,
   Pause,
+  Phone,
   Play,
   Send,
   Square,
   Trash2,
+  Video,
   X,
 } from "lucide-react";
 import {
@@ -22,7 +24,7 @@ import {
   playReactionPop,
   triggerHaptic,
 } from "@/lib/soundEffects";
-import type { ChatMessageDoc, PlayerId } from "@/lib/types";
+import type { CallType, ChatMessageDoc, PlayerId } from "@/lib/types";
 
 interface RoomChatProps {
   roomCode: string;
@@ -32,9 +34,12 @@ interface RoomChatProps {
   isOpen: boolean;
   onClose: () => void;
   onUnreadChange: (count: number) => void;
+  onIncomingMessageWhenClosed: (msg: ChatMessageDoc) => void;
+  onStartCall?: (type: CallType) => void;
 }
 
-const MAX_VOICE_SECONDS = 18;
+const MAX_VOICE_SECONDS = 15;
+const TARGET_AUDIO_BPS = 24000; // <= 32kbps keeps 15s Base64 clips tiny (~60KB)
 
 function formatSeconds(sec: number): string {
   const safe = Math.max(0, Math.floor(sec));
@@ -54,22 +59,89 @@ function formatMessageTime(ts: number): string {
   }
 }
 
-function pickSupportedAudioMime(): string | undefined {
+function isSafariOrIOS(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  const isIOS =
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isSafari = /^((?!chrome|android|crios|fxios).)*safari/i.test(ua);
+  return isIOS || isSafari;
+}
+
+/**
+ * Strictly inspects MediaRecorder.isTypeSupported:
+ * - Prefers audio/mp4 on Safari / iOS
+ * - Prefers audio/webm;codecs=opus on Chrome / Firefox / Android
+ * - Falls back automatically to browser default if none match
+ */
+function pickBestAudioMimeType(): string | undefined {
   if (typeof MediaRecorder === "undefined") return undefined;
-  const candidates = [
-    "audio/webm;codecs=opus",
-    "audio/mp4",
-    "audio/webm",
-    "audio/aac",
-  ];
+  const canCheck = typeof MediaRecorder.isTypeSupported === "function";
+  if (!canCheck) return undefined;
+
+  const candidates = isSafariOrIOS()
+    ? [
+        "audio/mp4",
+        "audio/mp4;codecs=mp4a.40.2",
+        "audio/aac",
+        "audio/webm;codecs=opus",
+        "audio/webm",
+      ]
+    : [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4",
+        "audio/ogg;codecs=opus",
+      ];
+
   for (const mime of candidates) {
     try {
-      if (MediaRecorder.isTypeSupported(mime)) return mime;
+      if (MediaRecorder.isTypeSupported(mime)) {
+        return mime;
+      }
     } catch {
-      // Continue checking
+      // Try next candidate
     }
   }
   return undefined;
+}
+
+function createSafeMediaRecorder(
+  stream: MediaStream,
+  preferredMime?: string
+): MediaRecorder {
+  const attempts: Array<MediaRecorderOptions | undefined> = [];
+  if (preferredMime) {
+    attempts.push({
+      mimeType: preferredMime,
+      audioBitsPerSecond: TARGET_AUDIO_BPS,
+    });
+    attempts.push({ mimeType: preferredMime });
+  }
+  attempts.push({ audioBitsPerSecond: TARGET_AUDIO_BPS });
+  attempts.push(undefined);
+
+  for (const opts of attempts) {
+    try {
+      return opts ? new MediaRecorder(stream, opts) : new MediaRecorder(stream);
+    } catch {
+      // Try next fallback configuration
+    }
+  }
+  return new MediaRecorder(stream);
+}
+
+function normalizeAudioMime(rawMime?: string): string {
+  const clean = (rawMime || "").trim();
+  if (!clean || clean === "application/octet-stream") {
+    return isSafariOrIOS() ? "audio/mp4" : "audio/webm";
+  }
+  // Safari sometimes tags audio-only mp4 recordings as video/mp4
+  if (clean.startsWith("video/mp4")) {
+    return clean.replace(/^video\/mp4/, "audio/mp4");
+  }
+  return clean;
 }
 
 function blobToDataUrl(blob: Blob): Promise<string> {
@@ -79,7 +151,7 @@ function blobToDataUrl(blob: Blob): Promise<string> {
       if (typeof reader.result === "string") {
         resolve(reader.result);
       } else {
-        reject(new Error("تعذر قراءة الملف الصوتي"));
+        reject(new Error("تعذر قراءة بيانات الملف الصوتي"));
       }
     };
     reader.onerror = () => reject(new Error("تعذر تحويل التسجيل الصوتي"));
@@ -87,107 +159,175 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
+/**
+ * Converts a stored Base64 Data URL into a native Blob Object URL for 100% reliable iOS Safari <audio> playback.
+ */
+function dataUrlToBlobUrl(dataUrl: string, fallbackMime?: string): string {
+  if (typeof window === "undefined") return dataUrl;
+  try {
+    const commaIdx = dataUrl.indexOf(",");
+    if (commaIdx === -1) return dataUrl;
+    const header = dataUrl.slice(0, commaIdx);
+    const base64 = dataUrl.slice(commaIdx + 1);
+    const mimeMatch = header.match(/data:([^;]+);base64/i);
+    const mime = normalizeAudioMime(mimeMatch?.[1] || fallbackMime);
+
+    const binary = window.atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const blob = new Blob([bytes], { type: mime });
+    return URL.createObjectURL(blob);
+  } catch {
+    return dataUrl;
+  }
+}
+
 function VoiceNotePlayer({
   src,
+  mimeType,
   durationSec,
   isMine,
 }: {
   src: string;
+  mimeType?: string;
   durationSec: number;
   isMine: boolean;
 }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const objectUrl = useMemo(
+    () => dataUrlToBlobUrl(src, mimeType),
+    [src, mimeType]
+  );
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [totalDur, setTotalDur] = useState(durationSec);
+  const [playError, setPlayError] = useState(false);
 
-  const handleTogglePlay = async () => {
+  useEffect(() => {
+    return () => {
+      if (objectUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [objectUrl]);
+
+  // Synchronous user-gesture play() call — critical for 1-tap playback on iPhone Safari
+  const handleTogglePlay = () => {
     const el = audioRef.current;
     if (!el) return;
+    setPlayError(false);
+
     if (playing) {
       el.pause();
       setPlaying(false);
+      return;
+    }
+
+    if (el.ended) {
+      el.currentTime = 0;
+    }
+
+    const playPromise = el.play();
+    if (playPromise !== undefined) {
+      playPromise
+        .then(() => {
+          setPlaying(true);
+        })
+        .catch(() => {
+          setPlaying(false);
+          setPlayError(true);
+        });
     } else {
-      try {
-        await el.play();
-        setPlaying(true);
-      } catch {
-        setPlaying(false);
-      }
+      setPlaying(true);
     }
   };
 
   return (
-    <div className="flex items-center gap-2.5 min-w-[185px] py-0.5">
-      <audio
-        ref={audioRef}
-        src={src}
-        preload="metadata"
-        playsInline
-        onLoadedMetadata={(e) => {
-          const d = e.currentTarget.duration;
-          if (Number.isFinite(d) && d > 0) setTotalDur(Math.round(d));
-        }}
-        onTimeUpdate={(e) => {
-          const cur = e.currentTarget.currentTime;
-          const dur =
-            Number.isFinite(e.currentTarget.duration) &&
-            e.currentTarget.duration > 0
-              ? e.currentTarget.duration
-              : totalDur || 1;
-          setCurrentTime(cur);
-          setProgress(Math.min(100, (cur / dur) * 100));
-        }}
-        onEnded={() => {
-          setPlaying(false);
-          setProgress(0);
-          setCurrentTime(0);
-        }}
-      />
-
-      <button
-        type="button"
-        onClick={handleTogglePlay}
-        aria-label={playing ? "إيقاف الصوت" : "تشغيل الرسالة الصوتية"}
-        className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 active:scale-90 transition cursor-pointer"
-        style={
-          isMine
-            ? { background: "rgba(0,0,0,0.22)", color: "currentColor" }
-            : { background: "var(--p2)", color: "var(--p2-on)" }
-        }
-      >
-        {playing ? (
-          <Pause className="w-4 h-4 fill-current" />
-        ) : (
-          <Play className="w-4 h-4 fill-current" />
-        )}
-      </button>
-
-      <div className="flex-1 space-y-1">
-        <div
-          className="h-1.5 rounded-full overflow-hidden"
-          style={{
-            background: isMine
-              ? "rgba(255,255,255,0.25)"
-              : "var(--border-subtle)",
+    <div className="space-y-1">
+      <div className="flex items-center gap-2.5 min-w-[195px] py-0.5">
+        <audio
+          ref={audioRef}
+          src={objectUrl}
+          preload="metadata"
+          playsInline
+          onLoadedMetadata={(e) => {
+            const d = e.currentTarget.duration;
+            if (Number.isFinite(d) && d > 0) setTotalDur(Math.round(d));
           }}
+          onTimeUpdate={(e) => {
+            const cur = e.currentTarget.currentTime;
+            const dur =
+              Number.isFinite(e.currentTarget.duration) &&
+              e.currentTarget.duration > 0
+                ? e.currentTarget.duration
+                : totalDur || 1;
+            setCurrentTime(cur);
+            setProgress(Math.min(100, (cur / dur) * 100));
+          }}
+          onPause={() => setPlaying(false)}
+          onEnded={() => {
+            setPlaying(false);
+            setProgress(0);
+            setCurrentTime(0);
+          }}
+          onError={() => {
+            setPlaying(false);
+            setPlayError(true);
+          }}
+        />
+
+        <button
+          type="button"
+          onClick={handleTogglePlay}
+          aria-label={playing ? "إيقاف الصوت" : "تشغيل الرسالة الصوتية"}
+          className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 active:scale-90 transition cursor-pointer"
+          style={
+            isMine
+              ? { background: "rgba(0,0,0,0.22)", color: "currentColor" }
+              : { background: "var(--p2)", color: "var(--p2-on)" }
+          }
         >
+          {playing ? (
+            <Pause className="w-4 h-4 fill-current" />
+          ) : (
+            <Play className="w-4 h-4 fill-current" />
+          )}
+        </button>
+
+        <div className="flex-1 space-y-1">
           <div
+            className="h-1.5 rounded-full overflow-hidden"
             style={{
-              width: `${progress}%`,
-              background: isMine ? "currentColor" : "var(--p2)",
+              background: isMine
+                ? "rgba(255,255,255,0.28)"
+                : "var(--border-subtle)",
             }}
-            className="h-full rounded-full transition-all duration-150"
-          />
-        </div>
-        <div className="flex items-center justify-between text-[10px] font-bold opacity-85 tabular-nums">
-          <span>🎙 رسالة صوتية</span>
-          <span>
-            {playing ? formatSeconds(currentTime) : formatSeconds(totalDur)}
-          </span>
+          >
+            <div
+              style={{
+                width: `${progress}%`,
+                background: isMine ? "currentColor" : "var(--p2)",
+              }}
+              className="h-full rounded-full transition-all duration-150"
+            />
+          </div>
+          <div className="flex items-center justify-between text-[10px] font-bold opacity-90 tabular-nums">
+            <span>🎤 رسالة صوتية</span>
+            <span>
+              {playing ? formatSeconds(currentTime) : formatSeconds(totalDur)}
+            </span>
+          </div>
         </div>
       </div>
+
+      {playError && (
+        <div className="text-[10px] font-bold opacity-90">
+          تعذر تشغيل الصوت على هذا المتصفح (جرب رفع مستوى الصوت أو تحديث الصفحة)
+        </div>
+      )}
     </div>
   );
 }
@@ -200,6 +340,8 @@ export default function RoomChat({
   isOpen,
   onClose,
   onUnreadChange,
+  onIncomingMessageWhenClosed,
+  onStartCall,
 }: RoomChatProps) {
   const [messages, setMessages] = useState<ChatMessageDoc[]>([]);
   const [draft, setDraft] = useState("");
@@ -209,13 +351,14 @@ export default function RoomChat({
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [sendingAudio, setSendingAudio] = useState(false);
-  const [micError, setMicError] = useState<string | null>(null);
+  const [chatError, setChatError] = useState<string | null>(null);
 
   const isOpenRef = useRef(isOpen);
   const initializedRef = useRef(false);
   const seenMsgIdsRef = useRef<Set<string>>(new Set());
   const unreadRef = useRef(0);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const onIncomingRef = useRef(onIncomingMessageWhenClosed);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -223,6 +366,10 @@ export default function RoomChat({
   const recordTimerRef = useRef<number | null>(null);
   const recordStartRef = useRef<number>(0);
   const cancelRecordingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    onIncomingRef.current = onIncomingMessageWhenClosed;
+  }, [onIncomingMessageWhenClosed]);
 
   useEffect(() => {
     isOpenRef.current = isOpen;
@@ -240,41 +387,53 @@ export default function RoomChat({
     initializedRef.current = false;
     seenMsgIdsRef.current.clear();
 
-    const unsub = subscribeToChatMessages(roomCode, (list) => {
-      if (!initializedRef.current) {
-        list.forEach((m) => seenMsgIdsRef.current.add(m.id));
-        initializedRef.current = true;
-        setMessages(list);
-        return;
-      }
+    const unsub = subscribeToChatMessages(
+      roomCode,
+      (list) => {
+        if (!initializedRef.current) {
+          list.forEach((m) => seenMsgIdsRef.current.add(m.id));
+          initializedRef.current = true;
+          setMessages(list);
+          return;
+        }
 
-      let newlyArrivedFromOther = 0;
-      list.forEach((m) => {
-        if (!seenMsgIdsRef.current.has(m.id)) {
-          seenMsgIdsRef.current.add(m.id);
-          if (m.senderRole !== myRole) {
-            newlyArrivedFromOther += 1;
+        let newlyArrivedFromOther = 0;
+        let latestFromOther: ChatMessageDoc | null = null;
+
+        list.forEach((m) => {
+          if (!seenMsgIdsRef.current.has(m.id)) {
+            seenMsgIdsRef.current.add(m.id);
+            if (m.senderRole !== myRole) {
+              newlyArrivedFromOther += 1;
+              latestFromOther = m;
+            }
+          }
+        });
+
+        setMessages(list);
+
+        if (newlyArrivedFromOther > 0) {
+          playReactionPop();
+          triggerHaptic("tap");
+          if (!isOpenRef.current) {
+            unreadRef.current += newlyArrivedFromOther;
+            onUnreadChange(unreadRef.current);
+            if (latestFromOther) {
+              onIncomingRef.current(latestFromOther);
+            }
           }
         }
-      });
 
-      setMessages(list);
-
-      if (newlyArrivedFromOther > 0) {
-        playReactionPop();
-        triggerHaptic("tap");
-        if (!isOpenRef.current) {
-          unreadRef.current += newlyArrivedFromOther;
-          onUnreadChange(unreadRef.current);
+        if (isOpenRef.current) {
+          window.setTimeout(() => {
+            bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+          }, 60);
         }
+      },
+      (err) => {
+        setChatError(`خطأ في تحديث المحادثة: ${err.message}`);
       }
-
-      if (isOpenRef.current) {
-        window.setTimeout(() => {
-          bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-        }, 60);
-      }
-    });
+    );
 
     return () => unsub();
   }, [roomCode, myRole, onUnreadChange]);
@@ -303,11 +462,17 @@ export default function RoomChat({
     e.preventDefault();
     const clean = draft.trim();
     if (!clean || sendingText) return;
+    setChatError(null);
     playNeonClick();
     setSendingText(true);
     setDraft("");
     try {
       await sendChatTextMessage(roomCode, myRole, myName, clean);
+    } catch (err) {
+      setDraft(clean);
+      setChatError(
+        err instanceof Error ? err.message : "فشل إرسال الرسالة، حاول مجدداً"
+      );
     } finally {
       setSendingText(false);
     }
@@ -316,7 +481,11 @@ export default function RoomChat({
   const stopAndFinalizeRecording = () => {
     const rec = recorderRef.current;
     if (rec && rec.state !== "inactive") {
-      rec.stop();
+      try {
+        rec.stop();
+      } catch {
+        // Ignore stop errors
+      }
     }
     setIsRecording(false);
     if (recordTimerRef.current !== null) {
@@ -334,7 +503,7 @@ export default function RoomChat({
   };
 
   const handleStartRecording = async () => {
-    setMicError(null);
+    setChatError(null);
     playNeonClick();
 
     if (
@@ -342,25 +511,25 @@ export default function RoomChat({
       !navigator.mediaDevices?.getUserMedia ||
       typeof MediaRecorder === "undefined"
     ) {
-      setMicError(
-        "التسجيل الصوتي غير مدعوم في هذا المتصفح أو يتطلب اتصالاً آمناً (HTTPS)."
+      setChatError(
+        "التسجيل الصوتي غير مدعوم في هذا المتصفح أو يتطلب فتح الموقع عبر HTTPS."
       );
       return;
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+        },
+      });
       streamRef.current = stream;
       chunksRef.current = [];
       cancelRecordingRef.current = false;
 
-      const mimeType = pickSupportedAudioMime();
-      const options: MediaRecorderOptions = {
-        audioBitsPerSecond: 24000,
-        ...(mimeType ? { mimeType } : {}),
-      };
-
-      const recorder = new MediaRecorder(stream, options);
+      const preferredMime = pickBestAudioMimeType();
+      const recorder = createSafeMediaRecorder(stream, preferredMime);
       recorderRef.current = recorder;
 
       recorder.ondataavailable = (ev) => {
@@ -369,38 +538,57 @@ export default function RoomChat({
         }
       };
 
+      recorder.onerror = () => {
+        cleanupMedia();
+        setIsRecording(false);
+        setChatError("حدث خطأ أثناء تسجيل الصوت، يرجى المحاولة مجدداً.");
+      };
+
       recorder.onstop = async () => {
         const wasCancelled = cancelRecordingRef.current;
         const duration = Math.max(
           1,
-          Math.round((Date.now() - recordStartRef.current) / 1000)
+          Math.min(
+            MAX_VOICE_SECONDS,
+            Math.round((Date.now() - recordStartRef.current) / 1000)
+          )
         );
         const recordedChunks = [...chunksRef.current];
-        const finalType =
-          recorder.mimeType || mimeType || recordedChunks[0]?.type || "audio/mp4";
+        // Use actual recorder.mimeType first (critical for iOS Safari)
+        const actualMime = normalizeAudioMime(
+          recorder.mimeType || preferredMime || recordedChunks[0]?.type
+        );
 
         cleanupMedia();
         setRecordSeconds(0);
 
-        if (wasCancelled || recordedChunks.length === 0) return;
+        if (wasCancelled) return;
+        if (recordedChunks.length === 0) {
+          setChatError("لم يتم التقاط صوت، حاول الضغط لفترة أطول قليلاً.");
+          return;
+        }
 
         setSendingAudio(true);
         try {
-          const blob = new Blob(recordedChunks, { type: finalType });
+          const blob = new Blob(recordedChunks, { type: actualMime });
+          if (blob.size < 100) {
+            throw new Error("المقطع الصوتي قصير جداً، حاول التسجيل مجدداً");
+          }
           const dataUrl = await blobToDataUrl(blob);
           await sendChatAudioMessage(
             roomCode,
             myRole,
             myName,
             dataUrl,
-            duration
+            duration,
+            actualMime
           );
           triggerHaptic("tap");
         } catch (err) {
-          setMicError(
+          setChatError(
             err instanceof Error
               ? err.message
-              : "تعذر إرسال الرسالة الصوتية حالياً"
+              : "تعذر حفظ الرسالة الصوتية في قاعدة البيانات، حاول مرة أخرى"
           );
         } finally {
           setSendingAudio(false);
@@ -411,7 +599,13 @@ export default function RoomChat({
       setRecordSeconds(0);
       setIsRecording(true);
       triggerHaptic("tap");
-      recorder.start();
+
+      // Use 250ms timeslice so Safari & Chrome flush chunks reliably even for short clips
+      try {
+        recorder.start(250);
+      } catch {
+        recorder.start();
+      }
 
       recordTimerRef.current = window.setInterval(() => {
         const elapsed = Math.floor(
@@ -430,25 +624,26 @@ export default function RoomChat({
           err.name === "NotAllowedError" ||
           err.name === "PermissionDeniedError"
         ) {
-          setMicError(
-            "تم رفض صلاحية المايكروفون. في الآيفون/Safari اضغط على (aA) بشريط العنوان → إعدادات الموقع → اسمح بالمايكروفون ثم أعد المحاولة."
+          setChatError(
+            "تم رفض صلاحية المايكروفون. في الآيفون/Safari اضغط على (aA) بشريط العنوان ← إعدادات الموقع ← اسمح بالمايكروفون ثم أعد المحاولة."
           );
           return;
         }
         if (err.name === "NotFoundError") {
-          setMicError("لم يتم العثور على مايكروفون متصل بهذا الجهاز.");
+          setChatError("لم يتم العثور على مايكروفون متصل بهذا الجهاز.");
           return;
         }
       }
-      setMicError("تعذر الوصول للمايكروفون. تأكد من تفعيل الصلاحية والمحاولة مرة أخرى.");
+      setChatError(
+        "تعذر تشغيل المايكروفون. تأكد من منح الصلاحية للمتصفح والمحاولة مرة أخرى."
+      );
     }
   };
 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm">
-      {/* Backdrop click to dismiss */}
+    <div className="fixed inset-0 z-[55] flex items-end justify-center bg-black/60 backdrop-blur-sm">
       <button
         type="button"
         aria-label="إغلاق الشات"
@@ -456,18 +651,17 @@ export default function RoomChat({
         className="absolute inset-0 cursor-default"
       />
 
-      {/* Mobile-First Bottom Sheet Drawer */}
       <section
         role="dialog"
         aria-label="محادثة الغرفة"
-        className="relative w-full max-w-lg h-[78dvh] max-h-[640px] rounded-t-3xl border-t border-x flex flex-col overflow-hidden shadow-2xl"
+        className="relative w-full max-w-lg h-[80dvh] max-h-[660px] rounded-t-3xl border-t border-x flex flex-col overflow-hidden shadow-2xl"
         style={{
           background: "var(--surface-card)",
           borderColor: "var(--p2-border)",
           color: "var(--text-primary)",
         }}
       >
-        {/* Drawer Header */}
+        {/* Drawer Header + Quick Voice/Video Call Buttons */}
         <div
           className="px-4 py-3 border-b flex items-center justify-between gap-2 shrink-0"
           style={{
@@ -494,27 +688,70 @@ export default function RoomChat({
                 className="text-[11px] font-bold truncate"
                 style={{ color: "var(--text-muted)" }}
               >
-                مع {partnerName} • نص وصوت (حتى {MAX_VOICE_SECONDS}ث)
+                مع {partnerName} • صوت حتى {MAX_VOICE_SECONDS}ث
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              playNeonClick();
-              onClose();
-            }}
-            aria-label="إغلاق المحادثة"
-            className="p-2 rounded-xl border active:scale-95 transition cursor-pointer"
-            style={{
-              background: "var(--surface-subtle)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-primary)",
-            }}
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onStartCall && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playNeonClick();
+                    onClose();
+                    onStartCall("audio");
+                  }}
+                  title="مكالمة صوتية"
+                  aria-label="بدء مكالمة صوتية"
+                  className="p-2 rounded-xl border active:scale-95 transition cursor-pointer"
+                  style={{
+                    background: "var(--p2-soft)",
+                    borderColor: "var(--p2-border)",
+                    color: "var(--p2)",
+                  }}
+                >
+                  <Phone className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playNeonClick();
+                    onClose();
+                    onStartCall("video");
+                  }}
+                  title="مكالمة فيديو"
+                  aria-label="بدء مكالمة فيديو"
+                  className="p-2 rounded-xl border active:scale-95 transition cursor-pointer"
+                  style={{
+                    background: "var(--p1-soft)",
+                    borderColor: "var(--p1-border)",
+                    color: "var(--p1)",
+                  }}
+                >
+                  <Video className="w-4 h-4" />
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                playNeonClick();
+                onClose();
+              }}
+              aria-label="إغلاق المحادثة"
+              className="p-2 rounded-xl border active:scale-95 transition cursor-pointer"
+              style={{
+                background: "var(--surface-subtle)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Messages Feed */}
@@ -536,7 +773,8 @@ export default function RoomChat({
                 className="text-xs leading-relaxed"
                 style={{ color: "var(--text-muted)" }}
               >
-                أرسل رسالة نصية أو اضغط على زر المايك لإرسال رسالة صوتية سريعة!
+                أرسل رسالة نصية أو اضغط زر المايك لإرسال رسالة صوتية (حتى{" "}
+                {MAX_VOICE_SECONDS} ثانية)!
               </p>
             </div>
           ) : (
@@ -565,7 +803,7 @@ export default function RoomChat({
                   }`}
                 >
                   <div
-                    className={`max-w-[84%] rounded-2xl px-3.5 py-2.5 shadow-sm ${
+                    className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 shadow-sm ${
                       isMine ? "rounded-tr-sm" : "rounded-tl-sm border"
                     }`}
                     style={bubbleStyle}
@@ -584,6 +822,7 @@ export default function RoomChat({
                     {msg.type === "audio" && msg.audioDataUrl ? (
                       <VoiceNotePlayer
                         src={msg.audioDataUrl}
+                        mimeType={msg.audioMimeType}
                         durationSec={msg.audioDurationSec ?? 1}
                         isMine={isMine}
                       />
@@ -604,8 +843,8 @@ export default function RoomChat({
           <div ref={bottomRef} />
         </div>
 
-        {/* Mic Error Alert */}
-        {micError && (
+        {/* Error Alert (Mic permission or Firestore save failure) */}
+        {chatError && (
           <div
             className="mx-3.5 mb-2 rounded-xl px-3 py-2 border text-[11px] font-bold flex items-start gap-2"
             style={{
@@ -615,10 +854,10 @@ export default function RoomChat({
             }}
           >
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span className="flex-1 leading-relaxed">{micError}</span>
+            <span className="flex-1 leading-relaxed">{chatError}</span>
             <button
               type="button"
-              onClick={() => setMicError(null)}
+              onClick={() => setChatError(null)}
               className="p-0.5 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
@@ -626,7 +865,7 @@ export default function RoomChat({
           </div>
         )}
 
-        {/* Composer Footer (Text or Live Voice Recorder) */}
+        {/* Composer Footer */}
         <div
           className="p-3 border-t shrink-0"
           style={{
@@ -689,7 +928,7 @@ export default function RoomChat({
                 type="button"
                 disabled={sendingAudio}
                 onClick={handleStartRecording}
-                title="تسجيل رسالة صوتية"
+                title="تسجيل رسالة صوتية (حتى 15 ثانية)"
                 aria-label="تسجيل رسالة صوتية"
                 className="w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 active:scale-95 transition cursor-pointer disabled:opacity-50"
                 style={{

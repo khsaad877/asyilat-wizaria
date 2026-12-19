@@ -3,13 +3,18 @@
 import React, { useState } from "react";
 import {
   Check,
+  Clock,
   Copy,
   HeartHandshake,
+  Pause,
+  Phone,
+  Play,
   RotateCcw,
   Share2,
   Shield,
   Sparkles,
   Trophy,
+  Video,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -23,13 +28,17 @@ import {
   useSoundMute,
 } from "@/lib/soundEffects";
 import { getModeMeta } from "@/lib/themes";
-import type { PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
+import type { CallType, PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
 
 interface RoomHeaderProps {
   roomCode: string;
   room: RoomDoc;
   myRole: PlayerId;
   players: { p1: PlayerDoc | null; p2: PlayerDoc | null };
+  pauseBusy: boolean;
+  callActive: boolean;
+  onTogglePause: () => void;
+  onStartCall: (type: CallType) => void;
 }
 
 export default function RoomHeader({
@@ -37,6 +46,10 @@ export default function RoomHeader({
   room,
   myRole,
   players,
+  pauseBusy,
+  callActive,
+  onTogglePause,
+  onStartCall,
 }: RoomHeaderProps) {
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -49,13 +62,19 @@ export default function RoomHeader({
   const hostName = players.p1?.name || room.hostName || "المضيف";
   const guestName = players.p2?.name || "بانتظار الضيف...";
   const displayCode = room.guestCode || roomCode;
+  const isActiveRoom = room.status === "active";
+  const isPaused = Boolean(room.isPaused);
+
+  const otherPlayer = myRole === "p1" ? players.p2 : players.p1;
+  const otherPlayerName = myRole === "p1" ? guestName : hostName;
+  const isPartnerAway =
+    isActiveRoom && otherPlayer !== null && otherPlayer.presence === "away";
 
   const showToast = (msg: string) => {
     setFeedbackMsg(msg);
     window.setTimeout(() => setFeedbackMsg(null), 2000);
   };
 
-  // Direct link with ?room=CODE that auto-fills the Guest room code & mode on Home
   const getRoomShareUrl = () => {
     if (typeof window === "undefined") return `/?room=${displayCode}`;
     return `${window.location.origin}/?room=${displayCode}`;
@@ -148,8 +167,8 @@ export default function RoomHeader({
         borderColor: "var(--p2-border)",
       }}
     >
-      <div className="max-w-lg mx-auto px-3.5 py-2.5 space-y-2.5">
-        {/* Top Row: Mini Logo + Role Badge + Room Code + Share + Theme Switcher + Mute */}
+      <div className="max-w-lg mx-auto px-3.5 py-2.5 space-y-2">
+        {/* Top Row: Mini Logo + Role Badge + Room Code + Utility Actions */}
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5 min-w-0">
             <AppLogoMark className="w-8 h-8 shrink-0" />
@@ -188,7 +207,7 @@ export default function RoomHeader({
             >
               <span
                 dir="ltr"
-                className="text-sm font-black tracking-[0.16em] text-glow-yellow tabular-nums"
+                className="text-xs sm:text-sm font-black tracking-[0.14em] text-glow-yellow tabular-nums"
                 style={{ color: "var(--accent)" }}
               >
                 {displayCode}
@@ -205,27 +224,98 @@ export default function RoomHeader({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {/* One-tap Share / Copy Link (?room=CODE) */}
+          <div className="flex items-center gap-1 shrink-0">
+            {/* Voice & Video Call Buttons + Pause Button (when room active) */}
+            {isActiveRoom && (
+              <>
+                <button
+                  type="button"
+                  disabled={callActive}
+                  onClick={() => {
+                    playNeonClick();
+                    onStartCall("audio");
+                  }}
+                  title="مكالمة صوتية"
+                  aria-label="مكالمة صوتية"
+                  className="p-1.5 rounded-lg border active:scale-95 transition cursor-pointer disabled:opacity-45"
+                  style={{
+                    background: "var(--p2-soft)",
+                    borderColor: "var(--p2-border)",
+                    color: "var(--p2)",
+                  }}
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={callActive}
+                  onClick={() => {
+                    playNeonClick();
+                    onStartCall("video");
+                  }}
+                  title="مكالمة فيديو"
+                  aria-label="مكالمة فيديو"
+                  className="p-1.5 rounded-lg border active:scale-95 transition cursor-pointer disabled:opacity-45"
+                  style={{
+                    background: "var(--p1-soft)",
+                    borderColor: "var(--p1-border)",
+                    color: "var(--p1)",
+                  }}
+                >
+                  <Video className="w-3.5 h-3.5" />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={pauseBusy}
+                  onClick={onTogglePause}
+                  title={isPaused ? "استئناف اللعب" : "إيقاف اللعب مؤقتاً"}
+                  aria-label={isPaused ? "استئناف اللعب" : "إيقاف اللعب مؤقتاً"}
+                  className="p-1.5 rounded-lg border active:scale-95 transition cursor-pointer"
+                  style={
+                    isPaused
+                      ? {
+                          background: "var(--accent)",
+                          borderColor: "var(--accent)",
+                          color: "var(--accent-on)",
+                        }
+                      : {
+                          background: "var(--accent-soft)",
+                          borderColor: "var(--accent-border)",
+                          color: "var(--accent)",
+                        }
+                  }
+                >
+                  {isPaused ? (
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                  ) : (
+                    <Pause className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </>
+            )}
+
+            {/* Share Link Button */}
             <button
               type="button"
               onClick={handleShareOrCopyLink}
               title="نسخ أو مشاركة رابط الغرفة المباشر"
-              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border active:scale-95 transition text-xs font-extrabold cursor-pointer"
+              aria-label="مشاركة رابط الغرفة"
+              className="p-1.5 rounded-lg border active:scale-95 transition cursor-pointer"
               style={{
-                background: "var(--p2-soft)",
+                background: "var(--surface-card)",
                 borderColor: "var(--p2-border)",
                 color: "var(--p2)",
               }}
             >
               <Share2 className="w-3.5 h-3.5" />
-              <span className="hidden xs:inline">مشاركة</span>
             </button>
 
-            {/* Multi-Theme Switcher for Active Room Mode */}
+            {/* Theme Switcher */}
             <ThemeSwitcher mode={roomMode} compact />
 
-            {/* Mute / Unmute Sound Toggle */}
+            {/* Mute Toggle */}
             <button
               type="button"
               onClick={toggleMute}
@@ -247,13 +337,29 @@ export default function RoomHeader({
               }
             >
               {muted ? (
-                <VolumeX className="w-4 h-4" />
+                <VolumeX className="w-3.5 h-3.5" />
               ) : (
-                <Volume2 className="w-4 h-4" />
+                <Volume2 className="w-3.5 h-3.5" />
               )}
             </button>
           </div>
         </div>
+
+        {/* Partner Away Live Indicator Banner */}
+        {isPartnerAway && (
+          <div
+            role="status"
+            className="rounded-xl px-3 py-1.5 border text-xs font-extrabold flex items-center justify-center gap-1.5 animate-pulse"
+            style={{
+              background: "var(--accent-soft)",
+              borderColor: "var(--accent-border)",
+              color: "var(--accent)",
+            }}
+          >
+            <Clock className="w-3.5 h-3.5 shrink-0" />
+            <span>الطرف الآخر ({otherPlayerName}) خارج التطبيق الآن ⏳</span>
+          </div>
+        )}
 
         {/* Feedback Toast Pill */}
         {feedbackMsg && (
@@ -321,7 +427,7 @@ export default function RoomHeader({
           </div>
 
           <div className="grid grid-cols-3 gap-2">
-            {/* Host Cumulative Score */}
+            {/* Host Cumulative Score + Presence Dot */}
             <div
               className="flex items-center justify-between px-2.5 py-1.5 rounded-xl border"
               style={{
@@ -331,9 +437,19 @@ export default function RoomHeader({
             >
               <div className="min-w-0">
                 <div
-                  className="text-[10px] font-bold truncate"
+                  className="flex items-center gap-1 text-[10px] font-bold truncate"
                   style={{ color: "var(--p1)" }}
                 >
+                  <span
+                    title={
+                      players.p1?.presence === "away" ? "خارج التطبيق" : "متصل"
+                    }
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      players.p1?.presence === "away"
+                        ? "bg-amber-400"
+                        : "bg-emerald-400"
+                    }`}
+                  />
                   P1 • المضيف
                 </div>
                 <div
@@ -374,7 +490,7 @@ export default function RoomHeader({
               </span>
             </div>
 
-            {/* Guest Cumulative Score */}
+            {/* Guest Cumulative Score + Presence Dot */}
             <div
               className="flex items-center justify-between px-2.5 py-1.5 rounded-xl border"
               style={{
@@ -384,9 +500,21 @@ export default function RoomHeader({
             >
               <div className="min-w-0">
                 <div
-                  className="text-[10px] font-bold truncate"
+                  className="flex items-center gap-1 text-[10px] font-bold truncate"
                   style={{ color: "var(--p2)" }}
                 >
+                  {players.p2 && (
+                    <span
+                      title={
+                        players.p2.presence === "away" ? "خارج التطبيق" : "متصل"
+                      }
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        players.p2.presence === "away"
+                          ? "bg-amber-400"
+                          : "bg-emerald-400"
+                      }`}
+                    />
+                  )}
                   P2 • الضيف
                 </div>
                 <div

@@ -6,14 +6,18 @@ import {
   AlertOctagon,
   ArrowRight,
   LayoutGrid,
+  PauseCircle,
+  Play,
   RotateCcw,
   Sparkles,
   UserRound,
 } from "lucide-react";
 import CyberLogo from "@/components/CyberLogo";
+import FloatingMessageBubble from "@/components/FloatingMessageBubble";
 import GameMenu from "@/components/GameMenu";
 import GirlsBackdrop from "@/components/GirlsBackdrop";
 import QuickReactions from "@/components/QuickReactions";
+import RoomCallManager from "@/components/RoomCallManager";
 import RoomChat from "@/components/RoomChat";
 import RoomHeader from "@/components/RoomHeader";
 import WaitingLobby from "@/components/WaitingLobby";
@@ -36,6 +40,8 @@ import {
   normalizeRoomCode,
   subscribeToPlayers,
   subscribeToRoom,
+  toggleRoomPause,
+  updatePlayerPresence,
 } from "@/lib/gameService";
 import { resolveRoomMode } from "@/lib/modeData";
 import { loadRoomSession, saveRoomSession } from "@/lib/session";
@@ -51,9 +57,12 @@ import {
   syncLocalResetVersion,
 } from "@/lib/usedQuestions";
 import type {
+  CallType,
+  ChatMessageDoc,
   GameMode,
   PlayerDoc,
   PlayerId,
+  PresenceStatus,
   QuestionCategory,
   RoomDoc,
   RoomMode,
@@ -93,12 +102,24 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
   const [busyMode, setBusyMode] = useState<GameMode | null>(null);
   const [hostActionBusy, setHostActionBusy] = useState(false);
   const [togglingEmbarrassing, setTogglingEmbarrassing] = useState(false);
+  const [pauseBusy, setPauseBusy] = useState(false);
 
-  // Realtime Room Chat Drawer state
+  // Realtime Room Chat Drawer & Floating Message Bubble state
   const [chatOpen, setChatOpen] = useState(false);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [floatingBubbleMsg, setFloatingBubbleMsg] =
+    useState<ChatMessageDoc | null>(null);
+  const bubbleTimerRef = useRef<number | null>(null);
+
+  // WebRTC Voice & Video Call trigger state
+  const [callTrigger, setCallTrigger] = useState<{
+    id: number;
+    type: CallType;
+  } | null>(null);
+  const [callActive, setCallActive] = useState(false);
 
   const prevTurnKeyRef = useRef<string | null>(null);
+  const lastPresenceRef = useRef<PresenceStatus | null>(null);
 
   const activeRoomMode: RoomMode = room
     ? resolveRoomMode(room.roomMode)
@@ -107,8 +128,8 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
       : "couples";
 
   const embarrassingMode = Boolean(room?.embarrassingMode);
+  const isPaused = Boolean(room?.isPaused);
 
-  // Automatically applies the room's mode theme to <html> for both Host & Guest
   useModeTheme(activeRoomMode);
 
   // Sync localStorage reset versions whenever Host refreshes an exhausted category
@@ -244,6 +265,43 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
     };
   }, [phase.kind, roomCode]);
 
+  // Feature 4: Real-time Presence & Away Tracker (visibilitychange + focus/blur + pagehide/beforeunload)
+  useEffect(() => {
+    if (phase.kind !== "authorized") return;
+    const myRole = phase.role;
+
+    const pushPresence = (status: PresenceStatus) => {
+      if (lastPresenceRef.current === status) return;
+      lastPresenceRef.current = status;
+      void updatePlayerPresence(roomCode, myRole, status);
+    };
+
+    const handleVisibility = () => {
+      pushPresence(document.hidden ? "away" : "online");
+    };
+    const handleFocus = () => pushPresence("online");
+    const handleBlur = () => pushPresence("away");
+    const handleLeave = () => pushPresence("away");
+
+    pushPresence(document.hidden ? "away" : "online");
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("focus", handleFocus);
+    window.addEventListener("blur", handleBlur);
+    window.addEventListener("pagehide", handleLeave);
+    window.addEventListener("beforeunload", handleLeave);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("focus", handleFocus);
+      window.removeEventListener("blur", handleBlur);
+      window.removeEventListener("pagehide", handleLeave);
+      window.removeEventListener("beforeunload", handleLeave);
+      lastPresenceRef.current = null;
+      void updatePlayerPresence(roomCode, myRole, "away");
+    };
+  }, [phase, roomCode]);
+
   // Turn chime & haptic when it becomes this player's turn
   useEffect(() => {
     if (phase.kind !== "authorized" || !room || room.status !== "active") return;
@@ -268,8 +326,39 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
     prevTurnKeyRef.current = turnKey;
   }, [phase, room]);
 
+  useEffect(() => {
+    return () => {
+      if (bubbleTimerRef.current !== null) {
+        window.clearTimeout(bubbleTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleUnreadChange = useCallback((count: number) => {
     setUnreadChatCount(count);
+  }, []);
+
+  // Feature 2: Show clickable floating bubble for 4.5s when a message arrives while Chat is closed
+  const handleIncomingWhenClosed = useCallback((msg: ChatMessageDoc) => {
+    setFloatingBubbleMsg(msg);
+    if (bubbleTimerRef.current !== null) {
+      window.clearTimeout(bubbleTimerRef.current);
+    }
+    bubbleTimerRef.current = window.setTimeout(() => {
+      setFloatingBubbleMsg(null);
+    }, 4500);
+  }, []);
+
+  const handleOpenChat = useCallback(() => {
+    setFloatingBubbleMsg(null);
+    if (bubbleTimerRef.current !== null) {
+      window.clearTimeout(bubbleTimerRef.current);
+    }
+    setChatOpen(true);
+  }, []);
+
+  const handleStartCall = useCallback((type: CallType) => {
+    setCallTrigger({ id: Date.now(), type });
   }, []);
 
   const handleQuickGuestJoin = async (e: React.FormEvent) => {
@@ -310,6 +399,21 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
       }
     } finally {
       setQuickJoining(false);
+    }
+  };
+
+  const handleTogglePause = async () => {
+    if (phase.kind !== "authorized" || !room || pauseBusy) return;
+    playNeonClick();
+    triggerHaptic("tap");
+    setPauseBusy(true);
+    try {
+      const actorName =
+        (phase.role === "p1" ? players.p1?.name : players.p2?.name) ||
+        phase.name;
+      await toggleRoomPause(roomCode, !isPaused, actorName, phase.role);
+    } finally {
+      setPauseBusy(false);
     }
   };
 
@@ -595,6 +699,10 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
           room={activeRoom}
           myRole={myRole}
           players={players}
+          pauseBusy={pauseBusy}
+          callActive={callActive}
+          onTogglePause={handleTogglePause}
+          onStartCall={handleStartCall}
         />
 
         {activeRoom.status === "waiting" ? (
@@ -625,7 +733,6 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
                   </h1>
                 </div>
 
-                {/* Strictly visible ONLY to Host (p1) */}
                 {isHost && (
                   <div className="flex items-center gap-2 shrink-0">
                     <button
@@ -739,16 +846,73 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
           </main>
         )}
 
+        {/* Feature 3: Synced Pause Game Overlay */}
+        {isPaused && activeRoom.status === "active" && (
+          <div className="fixed inset-0 z-[45] flex items-center justify-center bg-black/55 backdrop-blur-md px-4">
+            <div className="cyber-card-yellow rounded-3xl p-6 w-full max-w-sm text-center space-y-5 shadow-2xl">
+              <div
+                className="w-16 h-16 mx-auto rounded-2xl border flex items-center justify-center"
+                style={{
+                  background: "var(--accent-soft)",
+                  borderColor: "var(--accent-border)",
+                  color: "var(--accent)",
+                }}
+              >
+                <PauseCircle className="w-9 h-9" />
+              </div>
+
+              <div className="space-y-1.5">
+                <h2
+                  className="text-xl font-black"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  اللعب متوقف مؤقتاً ⏸
+                </h2>
+                <p
+                  className="text-sm font-bold leading-relaxed"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  تم إيقاف اللعب مؤقتاً بواسطة{" "}
+                  <span style={{ color: "var(--accent)" }}>
+                    {activeRoom.pausedBy || "أحد اللاعبين"}
+                  </span>
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={pauseBusy}
+                onClick={handleTogglePause}
+                className="w-full py-3.5 px-5 rounded-2xl font-black text-base inline-flex items-center justify-center gap-2 glow-cyan hover:brightness-110 active:scale-[0.98] transition cursor-pointer disabled:opacity-55"
+                style={{
+                  background: "var(--p2)",
+                  color: "var(--p2-on)",
+                }}
+              >
+                <Play className="w-5 h-5 fill-current" />
+                {pauseBusy ? "جاري الاستئناف..." : "استئناف اللعب"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Feature 2: Floating Message Notification Bubble */}
+        <FloatingMessageBubble
+          message={floatingBubbleMsg}
+          onOpenChat={handleOpenChat}
+          onDismiss={() => setFloatingBubbleMsg(null)}
+        />
+
         {/* Bottom Dock: Quick Reactions + Live Chat Button */}
         <QuickReactions
           roomCode={roomCode}
           myRole={myRole}
           myName={myName}
           unreadChatCount={unreadChatCount}
-          onOpenChat={() => setChatOpen(true)}
+          onOpenChat={handleOpenChat}
         />
 
-        {/* Realtime Text + Voice Note Chat Drawer */}
+        {/* Realtime Text + Safari-Fixed Voice Note Chat Drawer */}
         <RoomChat
           roomCode={roomCode}
           myRole={myRole}
@@ -757,7 +921,21 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
           isOpen={chatOpen}
           onClose={() => setChatOpen(false)}
           onUnreadChange={handleUnreadChange}
+          onIncomingMessageWhenClosed={handleIncomingWhenClosed}
+          onStartCall={activeRoom.status === "active" ? handleStartCall : undefined}
         />
+
+        {/* Feature 5: WebRTC Direct Voice & Video Call Manager */}
+        {activeRoom.status === "active" && (
+          <RoomCallManager
+            roomCode={roomCode}
+            myRole={myRole}
+            myName={myName}
+            partnerName={partnerName}
+            outgoingTrigger={callTrigger}
+            onCallActiveChange={setCallActive}
+          />
+        )}
       </div>
     </>
   );

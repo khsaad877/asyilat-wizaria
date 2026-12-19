@@ -5,6 +5,7 @@ export type PlayerRole = "host" | "guest";
 export type RoomStatus = "waiting" | "active";
 export type RoomMode = "couples" | "guys" | "girls";
 export type QuestionIntensity = "normal" | "embarrassing";
+export type PresenceStatus = "online" | "away";
 
 export type QuestionCategory =
   | "who_is_more"
@@ -45,6 +46,8 @@ export interface PlayerDoc {
   isReady: boolean;
   lastAnswer: string | null;
   joinedAt: Timestamp | null;
+  presence?: PresenceStatus;
+  lastSeenAt?: number;
 }
 
 export type XOCell = "X" | "O" | null;
@@ -119,10 +122,37 @@ export interface ChatMessageDoc {
   type: "text" | "audio";
   text?: string;
   audioDataUrl?: string;
+  audioMimeType?: string;
   audioDurationSec?: number;
   senderRole: PlayerId;
   senderName: string;
   clientTs: number;
+}
+
+export type CallType = "audio" | "video";
+export type CallStatus = "ringing" | "connected" | "ended" | "rejected";
+
+export interface CallSdpPayload {
+  type: RTCSdpType;
+  sdp: string;
+}
+
+export interface CallDoc {
+  callId: string;
+  type: CallType;
+  status: CallStatus;
+  callerRole: PlayerId;
+  callerName: string;
+  calleeRole: PlayerId;
+  offer?: CallSdpPayload;
+  answer?: CallSdpPayload;
+  createdAtMs: number;
+}
+
+export interface CallIceCandidateDoc {
+  id: string;
+  callId: string;
+  candidate: RTCIceCandidateInit;
 }
 
 export interface MemoryCard {
@@ -155,21 +185,15 @@ export interface MindMeldGameState {
 }
 
 export interface RoomGameState {
-  // Persisted Truth or Dare skips
   skipsLeft: {
     p1: number;
     p2: number;
   };
-  // Tracked used question IDs per bucket (`${roomMode}_${intensity}_${category}`) in Firestore
   usedQuestionIds?: Record<string, string[]>;
-  // Synced reset counters so both devices clear localStorage when Host resets an exhausted category
   resetVersions?: Record<string, number>;
-  // Optional synced round timer for Who Is More & Mind Meld
   timer?: RoundTimerState;
-  // Room-scoped custom Truth/Dare cards & Would You Rather questions
   customTruthDare?: CustomTruthDareItem[];
   customWouldYouRather?: CustomWyrItem[];
-  // Shuffled once on Host for Memory Match
   cards?: MemoryCard[];
   memoryMeta?: MemoryMetaState;
   xo?: XOGameState;
@@ -182,6 +206,9 @@ export interface RoomGameState {
 export interface RoomDoc {
   roomMode?: RoomMode;
   embarrassingMode?: boolean;
+  isPaused?: boolean;
+  pausedBy?: string | null;
+  pausedByRole?: PlayerId | null;
   hostName: string;
   guestCode: string;
   status: RoomStatus;
