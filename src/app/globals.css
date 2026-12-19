@@ -346,6 +346,120 @@
   --accent-on: #FFFFFF;
 }
 
+/* KIDS 1: Sunny Playground (Default — Bright Sky Blue, Warm Orange & Sunny Yellow) */
+[data-theme="sunny_playground"] {
+  --bg-base: #F0F9FF;
+  --bg-grad-1: rgba(56, 189, 248, 0.22);
+  --bg-grad-2: rgba(251, 146, 60, 0.18);
+  --bg-grad-3: rgba(250, 204, 21, 0.20);
+  --grid-line: rgba(2, 132, 199, 0.055);
+
+  --surface-card: rgba(255, 255, 255, 0.92);
+  --surface-header: rgba(240, 249, 255, 0.94);
+  --surface-input: rgba(255, 255, 255, 0.98);
+  --surface-subtle: rgba(2, 132, 199, 0.08);
+  --border-subtle: rgba(2, 132, 199, 0.22);
+  --card-shadow: rgba(2, 132, 199, 0.11);
+  --card-inset: rgba(255, 255, 255, 0.9);
+
+  --text-primary: #0F2942;
+  --text-muted: #466582;
+
+  --p1: #0284C7;
+  --p1-soft: rgba(2, 132, 199, 0.12);
+  --p1-border: rgba(2, 132, 199, 0.45);
+  --p1-glow: rgba(2, 132, 199, 0.22);
+  --p1-on: #FFFFFF;
+
+  --p2: #EA580C;
+  --p2-soft: rgba(234, 88, 12, 0.12);
+  --p2-border: rgba(234, 88, 12, 0.45);
+  --p2-glow: rgba(234, 88, 12, 0.22);
+  --p2-on: #FFFFFF;
+
+  --accent: #B45309;
+  --accent-soft: rgba(245, 158, 11, 0.16);
+  --accent-border: rgba(217, 119, 6, 0.48);
+  --accent-glow: rgba(245, 158, 11, 0.22);
+  --accent-on: #FFFFFF;
+}
+
+/* KIDS 2: Candy Clouds (Creamy Sky + Cheerful Berry & Sky) */
+[data-theme="candy_clouds"] {
+  --bg-base: #FFFDF2;
+  --bg-grad-1: rgba(244, 63, 94, 0.14);
+  --bg-grad-2: rgba(14, 165, 233, 0.16);
+  --bg-grad-3: rgba(250, 204, 21, 0.18);
+  --grid-line: rgba(14, 165, 233, 0.05);
+
+  --surface-card: rgba(255, 255, 255, 0.92);
+  --surface-header: rgba(255, 253, 242, 0.94);
+  --surface-input: rgba(255, 255, 255, 0.98);
+  --surface-subtle: rgba(225, 29, 72, 0.07);
+  --border-subtle: rgba(14, 165, 233, 0.22);
+  --card-shadow: rgba(225, 29, 72, 0.09);
+  --card-inset: rgba(255, 255, 255, 0.9);
+
+  --text-primary: #2D1B36;
+  --text-muted: #6C5678;
+
+  --p1: #E11D48;
+  --p1-soft: rgba(225, 29, 72, 0.11);
+  --p1-border: rgba(225, 29, 72, 0.42);
+  --p1-glow: rgba(225, 29, 72, 0.20);
+  --p1-on: #FFFFFF;
+
+  --p2: #0284C7;
+  --p2-soft: rgba(2, 132, 199, 0.11);
+  --p2-border: rgba(2, 132, 199, 0.42);
+  --p2-glow: rgba(2, 132, 199, 0.20);
+  --p2-on: #FFFFFF;
+
+  --accent: #CA8A04;
+  --accent-soft: rgba(234, 179, 8, 0.15);
+  --accent-border: rgba(202, 138, 4, 0.45);
+  --accent-glow: rgba(234, 179, 8, 0.22);
+  --accent-on: #FFFFFF;
+}
+
+/* KIDS 3: Rainbow Sprout (Fresh Garden Mint + Sunny Orange) */
+[data-theme="rainbow_sprout"] {
+  --bg-base: #F4FDF4;
+  --bg-grad-1: rgba(34, 197, 94, 0.16);
+  --bg-grad-2: rgba(249, 115, 22, 0.15);
+  --bg-grad-3: rgba(56, 189, 248, 0.14);
+  --grid-line: rgba(22, 163, 74, 0.055);
+
+  --surface-card: rgba(255, 255, 255, 0.92);
+  --surface-header: rgba(244, 253, 244, 0.94);
+  --surface-input: rgba(255, 255, 255, 0.98);
+  --surface-subtle: rgba(22, 163, 74, 0.08);
+  --border-subtle: rgba(22, 163, 74, 0.22);
+  --card-shadow: rgba(22, 163, 74, 0.10);
+  --card-inset: rgba(255, 255, 255, 0.9);
+
+  --text-primary: #123320;
+  --text-muted: #466C55;
+
+  --p1: #16A34A;
+  --p1-soft: rgba(22, 163, 74, 0.12);
+  --p1-border: rgba(22, 163, 74, 0.44);
+  --p1-glow: rgba(22, 163, 74, 0.22);
+  --p1-on: #FFFFFF;
+
+  --p2: #EA580C;
+  --p2-soft: rgba(234, 88, 12, 0.12);
+  --p2-border: rgba(234, 88, 12, 0.44);
+  --p2-glow: rgba(234, 88, 12, 0.22);
+  --p2-on: #FFFFFF;
+
+  --accent: #0284C7;
+  --accent-soft: rgba(2, 132, 199, 0.12);
+  --accent-border: rgba(2, 132, 199, 0.42);
+  --accent-glow: rgba(2, 132, 199, 0.20);
+  --accent-on: #FFFFFF;
+}
+
 @theme inline {
   --font-sans: var(--font-cairo), "Cairo", system-ui, -apple-system, sans-serif;
 }

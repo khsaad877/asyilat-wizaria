@@ -1,9 +1,9 @@
 import type { Timestamp } from "firebase/firestore";
 
-export type PlayerId = "p1" | "p2";
+export type PlayerId = string; // "p1" for Host, "p2".."p8" for Guests
 export type PlayerRole = "host" | "guest";
 export type RoomStatus = "waiting" | "active";
-export type RoomMode = "couples" | "guys" | "girls";
+export type RoomMode = "couples" | "guys" | "girls" | "kids";
 export type QuestionIntensity = "normal" | "embarrassing";
 export type PresenceStatus = "online" | "away";
 
@@ -12,7 +12,11 @@ export type QuestionCategory =
   | "would_you_rather"
   | "truth"
   | "dare"
-  | "mind_meld";
+  | "mind_meld"
+  | "riddles"
+  | "quick_trivia"
+  | "general_culture"
+  | "bus_complete";
 
 export type ThemeId =
   | "cyberpunk"
@@ -23,7 +27,10 @@ export type ThemeId =
   | "arctic_slate"
   | "pastel_dream"
   | "peachy_glow"
-  | "mint_blossom";
+  | "mint_blossom"
+  | "sunny_playground"
+  | "candy_clouds"
+  | "rainbow_sprout";
 
 export type GameMode =
   | "menu"
@@ -32,12 +39,33 @@ export type GameMode =
   | "would_you_rather"
   | "truth_dare"
   | "memory"
-  | "mind_meld";
+  | "mind_meld"
+  | "riddles"
+  | "quick_trivia"
+  | "bus_complete"
+  | "general_culture";
+
+export type VideoFilterId =
+  | "none"
+  | "warm"
+  | "bw"
+  | "neon"
+  | "beauty"
+  | "vintage";
 
 export interface RoomScores {
   p1: number;
   p2: number;
   matchCount: number;
+  [playerId: string]: number;
+}
+
+export interface BusCompleteAnswers {
+  person: string;
+  animal: string;
+  plant: string;
+  object: string;
+  country: string;
 }
 
 export interface PlayerDoc {
@@ -45,6 +73,7 @@ export interface PlayerDoc {
   role: PlayerRole;
   isReady: boolean;
   lastAnswer: string | null;
+  busAnswers?: BusCompleteAnswers | null;
   joinedAt: Timestamp | null;
   presence?: PresenceStatus;
   lastSeenAt?: number;
@@ -69,6 +98,7 @@ export interface SecretVoteGameState {
   order: number[];
   currentQuestionId?: string | null;
   exhausted?: boolean;
+  revealedEarly?: boolean;
   roundNumber: number;
   matchScoredForRound: number;
 }
@@ -83,6 +113,34 @@ export interface TruthDareGameState {
   cardStatus: "picking" | "revealed";
   exhaustedType?: "truth" | "dare" | null;
   lastActionNote: string | null;
+}
+
+export interface RiddlesGameState {
+  currentRiddleId: string | null;
+  exhausted: boolean;
+  revealed: boolean;
+  winnerId: PlayerId | null;
+  winnerName: string | null;
+  roundNumber: number;
+}
+
+export interface QuizGameState {
+  currentQuestionId: string | null;
+  exhausted: boolean;
+  revealed: boolean;
+  scoredForRound: number;
+  roundNumber: number;
+}
+
+export interface BusCompleteGameState {
+  letter: string;
+  usedLetters: string[];
+  status: "playing" | "stopped" | "scored";
+  stoppedById: PlayerId | null;
+  stoppedByName: string | null;
+  roundPoints: Record<string, number>;
+  roundNumber: number;
+  exhausted?: boolean;
 }
 
 export interface CustomTruthDareItem {
@@ -103,7 +161,7 @@ export interface CustomWyrItem {
 
 export interface RoundTimerState {
   enabled: boolean;
-  durationSec: 15 | 30;
+  durationSec: 15 | 30 | 60;
   isRunning: boolean;
   startedAtMs: number | null;
   remainingSec: number;
@@ -130,29 +188,37 @@ export interface ChatMessageDoc {
 }
 
 export type CallType = "audio" | "video";
-export type CallStatus = "ringing" | "connected" | "ended" | "rejected";
 
 export interface CallSdpPayload {
   type: RTCSdpType;
   sdp: string;
 }
 
-export interface CallDoc {
+export interface CallParticipantInfo {
+  name: string;
+  joinedAt: number;
+  filter: VideoFilterId;
+  micMuted: boolean;
+  camOff: boolean;
+}
+
+export interface GroupCallSessionDoc {
   callId: string;
   type: CallType;
-  status: CallStatus;
-  callerRole: PlayerId;
-  callerName: string;
-  calleeRole: PlayerId;
-  offer?: CallSdpPayload;
-  answer?: CallSdpPayload;
+  status: "active" | "ended";
+  initiatorId: PlayerId;
+  initiatorName: string;
+  participants: Record<string, CallParticipantInfo>;
+  declinedBy?: Record<string, boolean>;
   createdAtMs: number;
 }
 
-export interface CallIceCandidateDoc {
-  id: string;
+export interface CallPairSignalDoc {
   callId: string;
-  candidate: RTCIceCandidateInit;
+  from: PlayerId;
+  to: PlayerId;
+  offer?: CallSdpPayload;
+  answer?: CallSdpPayload;
 }
 
 export interface MemoryCard {
@@ -167,10 +233,7 @@ export interface MemoryMetaState {
   flippedIndices: number[];
   isLocked: boolean;
   lockedAt: number | null;
-  memoryScores: {
-    p1: number;
-    p2: number;
-  };
+  memoryScores: Record<string, number>;
   winner: PlayerId | "draw" | null;
   lastMatchBy: PlayerId | null;
 }
@@ -180,15 +243,13 @@ export interface MindMeldGameState {
   order: number[];
   currentQuestionId?: string | null;
   exhausted?: boolean;
+  revealedEarly?: boolean;
   roundNumber: number;
   awardedForRound: number;
 }
 
 export interface RoomGameState {
-  skipsLeft: {
-    p1: number;
-    p2: number;
-  };
+  skipsLeft: Record<string, number>;
   usedQuestionIds?: Record<string, string[]>;
   resetVersions?: Record<string, number>;
   timer?: RoundTimerState;
@@ -201,10 +262,16 @@ export interface RoomGameState {
   would_you_rather?: SecretVoteGameState;
   truth_dare?: TruthDareGameState;
   mind_meld?: MindMeldGameState;
+  riddles?: RiddlesGameState;
+  quick_trivia?: QuizGameState;
+  bus_complete?: BusCompleteGameState;
+  general_culture?: QuizGameState;
 }
 
 export interface RoomDoc {
   roomMode?: RoomMode;
+  maxPlayers?: number;
+  playerOrder?: PlayerId[];
   embarrassingMode?: boolean;
   isPaused?: boolean;
   pausedBy?: string | null;

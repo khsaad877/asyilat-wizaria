@@ -96,7 +96,10 @@ export default function WaitingLobby({
           }}
         >
           <Radio className="w-4 h-4 animate-pulse" />
-          {modeMeta.emoji} {modeMeta.title} • بانتظار دخول الضيف
+          {modeMeta.emoji} {modeMeta.title} •{" "}
+          {modeMeta.maxPlayers > 2
+            ? `غرفة جماعية (حتى ${modeMeta.maxPlayers} لاعبين)`
+            : "بانتظار دخول الضيف"}
         </div>
 
         <div className="space-y-2">
@@ -112,10 +115,11 @@ export default function WaitingLobby({
           >
             شارك الرابط المباشر أو{" "}
             <span className="font-bold" style={{ color: "var(--accent)" }}>
-              رقم الضيف
+              رقم الغرفة
             </span>{" "}
-            مع الطرف الثاني، وسيتعبأ كود الغرفة وثيم القسم تلقائياً عند فتح
-            الرابط!
+            {modeMeta.maxPlayers > 2
+              ? `مع أصحابك (يدعم حتى ${modeMeta.maxPlayers} لاعبين)، وتبدأ الغرفة تلقائياً فور انضمام أول ضيف!`
+              : "مع الطرف الثاني، وسيتعبأ كود الغرفة وثيم القسم تلقائياً عند فتح الرابط!"}
           </p>
         </div>
 

@@ -18,6 +18,7 @@ import {
   drawTruthOrDareCard,
   hostResetQuestionBucket,
   skipTruthOrDareCard,
+  type PlayerEntry,
 } from "@/lib/gameService";
 import { getTruthDareBasePool, resolveRoomMode } from "@/lib/modeData";
 import {
@@ -31,13 +32,13 @@ import {
   getQuestionBucketKey,
   markLocalQuestionUsed,
 } from "@/lib/usedQuestions";
-import type { PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
+import type { PlayerId, RoomDoc } from "@/lib/types";
 
 interface TruthDareGameProps {
   roomCode: string;
   room: RoomDoc;
   myRole: PlayerId;
-  players: { p1: PlayerDoc | null; p2: PlayerDoc | null };
+  playerList: PlayerEntry[];
   togglingEmbarrassing: boolean;
   onToggleEmbarrassing: (next: boolean) => void;
 }
@@ -46,7 +47,7 @@ export default function TruthDareGame({
   roomCode,
   room,
   myRole,
-  players,
+  playerList,
   togglingEmbarrassing,
   onToggleEmbarrassing,
 }: TruthDareGameProps) {
@@ -61,7 +62,8 @@ export default function TruthDareGame({
   const [customToast, setCustomToast] = useState<string | null>(null);
 
   const roomMode = resolveRoomMode(room.roomMode);
-  const embarrassingMode = Boolean(room.embarrassingMode);
+  const embarrassingMode =
+    roomMode === "kids" ? false : Boolean(room.embarrassingMode);
   const truthBucket = getQuestionBucketKey(roomMode, embarrassingMode, "truth");
   const dareBucket = getQuestionBucketKey(roomMode, embarrassingMode, "dare");
 
@@ -77,7 +79,6 @@ export default function TruthDareGame({
     lastActionNote: null,
   };
 
-  // Mark drawn card ID in device localStorage so it won't repeat across rooms/days
   useEffect(() => {
     if (td.cardStatus === "revealed" && td.cardId && td.selectedType) {
       const targetBucket =
@@ -103,15 +104,18 @@ export default function TruthDareGame({
     totalDares - (room.gameState.usedQuestionIds?.[dareBucket] ?? []).length
   );
 
-  const skipsLeft = room.gameState.skipsLeft ?? { p1: 2, p2: 2 };
-  const mySkipsLeft = skipsLeft[myRole] ?? 0;
+  const skipsLeft = room.gameState.skipsLeft ?? {};
+  const mySkipsLeft = skipsLeft[myRole] ?? 2;
 
   const isHost = myRole === "p1";
   const isMyTurn = room.currentTurn === myRole;
-  const hostName = players.p1?.name || room.hostName || "المضيف";
-  const guestName = players.p2?.name || "الضيف";
-  const myName = myRole === "p1" ? hostName : guestName;
-  const activePlayerName = room.currentTurn === "p1" ? hostName : guestName;
+  const myName =
+    playerList.find((p) => p.id === myRole)?.doc.name ||
+    (isHost ? room.hostName : "لاعب");
+  const activePlayerName =
+    playerList.find((p) => p.id === room.currentTurn)?.doc.name ||
+    room.hostName ||
+    "اللاعب";
 
   const handleDraw = async (type: "truth" | "dare") => {
     if (!isMyTurn || submitting) return;
@@ -228,51 +232,44 @@ export default function TruthDareGame({
   return (
     <div className="space-y-4">
       <EmbarrassingModeBar
+        roomMode={roomMode}
         enabled={embarrassingMode}
         isHost={isHost}
         busy={togglingEmbarrassing}
         onToggle={onToggleEmbarrassing}
       />
 
-      {/* Persisted Skips Counter */}
-      <div className="grid grid-cols-2 gap-2.5">
-        <div className="cyber-card-pink rounded-2xl px-3.5 py-2.5 flex items-center justify-between">
-          <div
-            className="text-xs font-bold truncate"
-            style={{ color: "var(--p1)" }}
-          >
-            تخطّيات {hostName}
-          </div>
-          <span
-            className="px-2 py-0.5 rounded-lg border text-sm font-black tabular-nums"
-            style={{
-              background: "var(--p1-soft)",
-              borderColor: "var(--p1-border)",
-              color: "var(--accent)",
-            }}
-          >
-            {skipsLeft.p1} / 2
-          </span>
-        </div>
-
-        <div className="cyber-card rounded-2xl px-3.5 py-2.5 flex items-center justify-between">
-          <div
-            className="text-xs font-bold truncate"
-            style={{ color: "var(--p2)" }}
-          >
-            تخطّيات {guestName}
-          </div>
-          <span
-            className="px-2 py-0.5 rounded-lg border text-sm font-black tabular-nums"
-            style={{
-              background: "var(--p2-soft)",
-              borderColor: "var(--p2-border)",
-              color: "var(--accent)",
-            }}
-          >
-            {skipsLeft.p2} / 2
-          </span>
-        </div>
+      {/* Persisted Skips Counter for All Players */}
+      <div className="grid grid-cols-2 gap-2">
+        {playerList.map(({ id, doc }) => {
+          const isP1 = id === "p1";
+          const skips = skipsLeft[id] ?? 2;
+          return (
+            <div
+              key={id}
+              className={`${
+                isP1 ? "cyber-card-pink" : "cyber-card"
+              } rounded-2xl px-3 py-2 flex items-center justify-between gap-2`}
+            >
+              <div
+                className="text-xs font-bold truncate"
+                style={{ color: isP1 ? "var(--p1)" : "var(--p2)" }}
+              >
+                {doc.name}
+              </div>
+              <span
+                className="px-2 py-0.5 rounded-lg border text-xs font-black tabular-nums shrink-0"
+                style={{
+                  background: isP1 ? "var(--p1-soft)" : "var(--p2-soft)",
+                  borderColor: isP1 ? "var(--p1-border)" : "var(--p2-border)",
+                  color: "var(--accent)",
+                }}
+              >
+                {skips} / 2
+              </span>
+            </div>
+          );
+        })}
       </div>
 
       {/* Turn Indicator */}
@@ -310,7 +307,6 @@ export default function TruthDareGame({
         </div>
       )}
 
-      {/* Exhausted Deck Reset Card if truth or dare ran out */}
       {td.exhaustedType && (
         <ExhaustedDeckCard
           title={
@@ -406,7 +402,7 @@ export default function TruthDareGame({
                 {activePlayerName} يختار بين الصراحة والتحدي...
               </div>
               <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                ستظهر البطاقة على شاشتكما معاً بمجرد السحب
+                ستظهر البطاقة على شاشات الجميع بمجرد السحب
               </p>
             </div>
           )}

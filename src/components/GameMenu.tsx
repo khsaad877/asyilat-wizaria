@@ -2,20 +2,27 @@
 
 import React from "react";
 import {
+  BookOpen,
   Brain,
   Flame,
   Grid3X3,
   HelpCircle,
+  Lightbulb,
   Lock,
+  PencilLine,
   Play,
   Scale,
   Sparkles,
+  Users,
+  Zap,
 } from "lucide-react";
 import EmbarrassingModeBar from "@/components/EmbarrassingModeBar";
 import { GAMES_CATALOG, type GameMeta } from "@/lib/couplesData";
-import type { GameMode } from "@/lib/types";
+import type { GameMode, RoomMode } from "@/lib/types";
 
 interface GameMenuProps {
+  roomMode: RoomMode;
+  playerCount: number;
   isHost: boolean;
   hostName: string;
   busyMode: GameMode | null;
@@ -27,6 +34,10 @@ interface GameMenuProps {
 
 const GAME_ICONS: Record<Exclude<GameMode, "menu">, React.ReactNode> = {
   xo: <Grid3X3 className="w-6 h-6" />,
+  riddles: <Lightbulb className="w-6 h-6" />,
+  quick_trivia: <Zap className="w-6 h-6" />,
+  bus_complete: <PencilLine className="w-6 h-6" />,
+  general_culture: <BookOpen className="w-6 h-6" />,
   who_is_more: <HelpCircle className="w-6 h-6" />,
   would_you_rather: <Scale className="w-6 h-6" />,
   truth_dare: <Flame className="w-6 h-6" />,
@@ -60,6 +71,8 @@ function getAccentVars(accent: GameMeta["accent"]) {
 }
 
 export default function GameMenu({
+  roomMode,
+  playerCount,
   isHost,
   hostName,
   busyMode,
@@ -68,10 +81,16 @@ export default function GameMenu({
   onToggleEmbarrassing,
   onSelectGame,
 }: GameMenuProps) {
+  const isGroupMode = playerCount > 2;
+  const visibleGames = isGroupMode
+    ? GAMES_CATALOG.filter((game) => !game.duoOnly)
+    : GAMES_CATALOG;
+
   return (
     <div className="space-y-4">
-      {/* Synced "محرجة جداً 🔥" Mode Toggle */}
+      {/* Synced "محرجة جداً 🔥" Mode Toggle (automatically hidden in Kids Mode) */}
       <EmbarrassingModeBar
+        roomMode={roomMode}
         enabled={embarrassingMode}
         isHost={isHost}
         busy={togglingEmbarrassing}
@@ -99,12 +118,14 @@ export default function GameMenu({
             style={{ color: "var(--text-primary)" }}
           >
             {isHost
-              ? "اختر اللعبة لفتحها للطرفين معاً ⚡"
+              ? isGroupMode
+                ? `اختر اللعبة لفتحها لجميع اللاعبين (${playerCount}) ⚡`
+                : "اختر اللعبة لفتحها للطرفين معاً ⚡"
               : `بانتظار ${hostName} يختار اللعبة...`}
           </h2>
           <p className="text-xs" style={{ color: "var(--text-muted)" }}>
             {isHost
-              ? "بصفتك المضيف، أي لعبة تختارها ستفتح فوراً على جوالكما."
+              ? "بصفتك المضيف، أي لعبة تختارها ستفتح فوراً على شاشات الجميع."
               : "تظهر لك قائمة الألعاب للمعاينة، وبمجرد اختيار المضيف ستدخلون فوراً."}
           </p>
         </div>
@@ -122,9 +143,27 @@ export default function GameMenu({
         )}
       </div>
 
-      {/* 6 Games Grid */}
+      {/* Friendly Info Banner when Duo-Only Games are Auto-Hidden (>2 players) */}
+      {isGroupMode && (
+        <div
+          className="rounded-2xl px-3.5 py-2.5 border flex items-center gap-2.5 text-xs font-extrabold"
+          style={{
+            background: "var(--accent-soft)",
+            borderColor: "var(--accent-border)",
+            color: "var(--accent)",
+          }}
+        >
+          <Users className="w-4 h-4 shrink-0" />
+          <span>
+            الوضع الجماعي مفعّل ({playerCount} لاعبين) — تم إخفاء الألعاب الثنائية
+            (مثل XO) تلقائياً وإظهار الألعاب الجماعية المتاحة للجميع!
+          </span>
+        </div>
+      )}
+
+      {/* Available Games Grid */}
       <div className="grid grid-cols-1 gap-3">
-        {GAMES_CATALOG.map((game) => {
+        {visibleGames.map((game) => {
           const v = getAccentVars(game.accent);
           const isLoading = busyMode === game.id;
 

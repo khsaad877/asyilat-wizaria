@@ -21,8 +21,12 @@ import RoomCallManager from "@/components/RoomCallManager";
 import RoomChat from "@/components/RoomChat";
 import RoomHeader from "@/components/RoomHeader";
 import WaitingLobby from "@/components/WaitingLobby";
+import BusCompleteGame from "@/components/games/BusCompleteGame";
+import GeneralCultureGame from "@/components/games/GeneralCultureGame";
 import MemoryGame from "@/components/games/MemoryGame";
 import MindMeldGame from "@/components/games/MindMeldGame";
+import QuickTriviaGame from "@/components/games/QuickTriviaGame";
+import RiddlesGame from "@/components/games/RiddlesGame";
 import TruthDareGame from "@/components/games/TruthDareGame";
 import WhoIsMoreGame from "@/components/games/WhoIsMoreGame";
 import WouldYouRatherGame from "@/components/games/WouldYouRatherGame";
@@ -42,6 +46,7 @@ import {
   subscribeToRoom,
   toggleRoomPause,
   updatePlayerPresence,
+  type PlayersSnapshot,
 } from "@/lib/gameService";
 import { resolveRoomMode } from "@/lib/modeData";
 import { loadRoomSession, saveRoomSession } from "@/lib/session";
@@ -50,7 +55,7 @@ import {
   playTurnChime,
   triggerHaptic,
 } from "@/lib/soundEffects";
-import { useModeTheme } from "@/lib/themes";
+import { getMaxPlayersForMode, useModeTheme } from "@/lib/themes";
 import {
   getLocalUsedIds,
   getQuestionBucketKey,
@@ -60,7 +65,6 @@ import type {
   CallType,
   ChatMessageDoc,
   GameMode,
-  PlayerDoc,
   PlayerId,
   PresenceStatus,
   QuestionCategory,
@@ -75,14 +79,33 @@ interface RoomClientProps {
 type AccessPhase =
   | { kind: "loading" }
   | { kind: "blocked"; title: string; message: string }
-  | { kind: "quick_join"; hostName: string; roomMode: RoomMode }
+  | {
+      kind: "quick_join";
+      hostName: string;
+      roomMode: RoomMode;
+      currentCount: number;
+      maxPlayers: number;
+    }
   | { kind: "authorized"; role: PlayerId; name: string };
 
 function mapGameModeToCategory(mode: GameMode): QuestionCategory | null {
   if (mode === "who_is_more") return "who_is_more";
   if (mode === "would_you_rather") return "would_you_rather";
   if (mode === "mind_meld") return "mind_meld";
+  if (mode === "riddles") return "riddles";
+  if (mode === "quick_trivia") return "quick_trivia";
+  if (mode === "general_culture") return "general_culture";
+  if (mode === "bus_complete") return "bus_complete";
   return null;
+}
+
+function isPartyCategory(cat: QuestionCategory): boolean {
+  return (
+    cat === "riddles" ||
+    cat === "quick_trivia" ||
+    cat === "general_culture" ||
+    cat === "bus_complete"
+  );
 }
 
 export default function RoomClient({ rawCode }: RoomClientProps) {
@@ -90,10 +113,10 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
 
   const [phase, setPhase] = useState<AccessPhase>({ kind: "loading" });
   const [room, setRoom] = useState<RoomDoc | null>(null);
-  const [players, setPlayers] = useState<{
-    p1: PlayerDoc | null;
-    p2: PlayerDoc | null;
-  }>({ p1: null, p2: null });
+  const [playersSnap, setPlayersSnap] = useState<PlayersSnapshot>({
+    map: {},
+    list: [],
+  });
 
   const [quickGuestName, setQuickGuestName] = useState("");
   const [quickJoinError, setQuickJoinError] = useState<string | null>(null);
@@ -111,7 +134,7 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
     useState<ChatMessageDoc | null>(null);
   const bubbleTimerRef = useRef<number | null>(null);
 
-  // WebRTC Voice & Video Call trigger state
+  // Mesh WebRTC Voice & Video Call trigger state
   const [callTrigger, setCallTrigger] = useState<{
     id: number;
     type: CallType;
@@ -127,7 +150,8 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
       ? phase.roomMode
       : "couples";
 
-  const embarrassingMode = Boolean(room?.embarrassingMode);
+  const embarrassingMode =
+    activeRoomMode === "kids" ? false : Boolean(room?.embarrassingMode);
   const isPaused = Boolean(room?.isPaused);
 
   useModeTheme(activeRoomMode);
@@ -193,6 +217,8 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
               kind: "quick_join",
               hostName: access.hostName,
               roomMode: previewMode,
+              currentCount: access.currentCount,
+              maxPlayers: access.maxPlayers,
             });
           }
         } else {
@@ -251,8 +277,8 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
 
     const unsubPlayers = subscribeToPlayers(
       roomCode,
-      (playerMap) => {
-        setPlayers(playerMap);
+      (snapshot) => {
+        setPlayersSnap(snapshot);
       },
       () => {
         // Handled alongside room listener
@@ -265,7 +291,7 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
     };
   }, [phase.kind, roomCode]);
 
-  // Feature 4: Real-time Presence & Away Tracker (visibilitychange + focus/blur + pagehide/beforeunload)
+  // Real-time Presence & Away Tracker
   useEffect(() => {
     if (phase.kind !== "authorized") return;
     const myRole = phase.role;
@@ -338,7 +364,6 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
     setUnreadChatCount(count);
   }, []);
 
-  // Feature 2: Show clickable floating bubble for 4.5s when a message arrives while Chat is closed
   const handleIncomingWhenClosed = useCallback((msg: ChatMessageDoc) => {
     setFloatingBubbleMsg(msg);
     if (bubbleTimerRef.current !== null) {
@@ -408,9 +433,7 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
     triggerHaptic("tap");
     setPauseBusy(true);
     try {
-      const actorName =
-        (phase.role === "p1" ? players.p1?.name : players.p2?.name) ||
-        phase.name;
+      const actorName = playersSnap.map[phase.role]?.name || phase.name;
       await toggleRoomPause(roomCode, !isPaused, actorName, phase.role);
     } finally {
       setPauseBusy(false);
@@ -424,9 +447,11 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
     setBusyMode(mode);
     try {
       const cat = mapGameModeToCategory(mode);
+      const useEmbarrassing =
+        cat && !isPartyCategory(cat) ? embarrassingMode : false;
       const clientUsed = cat
         ? getLocalUsedIds(
-            getQuestionBucketKey(activeRoomMode, embarrassingMode, cat)
+            getQuestionBucketKey(activeRoomMode, useEmbarrassing, cat)
           )
         : [];
       await hostSelectGame(
@@ -447,6 +472,7 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
       phase.kind !== "authorized" ||
       phase.role !== "p1" ||
       !room ||
+      activeRoomMode === "kids" ||
       togglingEmbarrassing
     ) {
       return;
@@ -456,11 +482,12 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
     setTogglingEmbarrassing(true);
     try {
       const cat = mapGameModeToCategory(room.mode);
-      const clientUsed = cat
-        ? getLocalUsedIds(
-            getQuestionBucketKey(activeRoomMode, nextEnabled, cat)
-          )
-        : [];
+      const clientUsed =
+        cat && !isPartyCategory(cat)
+          ? getLocalUsedIds(
+              getQuestionBucketKey(activeRoomMode, nextEnabled, cat)
+            )
+          : [];
       await hostToggleEmbarrassingMode(roomCode, nextEnabled, clientUsed);
     } finally {
       setTogglingEmbarrassing(false);
@@ -496,9 +523,11 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
     setHostActionBusy(true);
     try {
       const cat = mapGameModeToCategory(room.mode);
+      const useEmbarrassing =
+        cat && !isPartyCategory(cat) ? embarrassingMode : false;
       const clientUsed = cat
         ? getLocalUsedIds(
-            getQuestionBucketKey(activeRoomMode, embarrassingMode, cat)
+            getQuestionBucketKey(activeRoomMode, useEmbarrassing, cat)
           )
         : [];
       await hostResetCurrentGame(
@@ -604,7 +633,8 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
                   color: "var(--accent)",
                 }}
               >
-                غرفة رقم {roomCode}
+                غرفة رقم {roomCode} • {phase.currentCount}/{phase.maxPlayers}{" "}
+                لاعبين
               </div>
               <h2
                 className="text-xl font-black"
@@ -613,7 +643,7 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
                 {phase.hostName} ينتظرك بالداخل! ⚡
               </h2>
               <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                اكتب اسمك للانضمام فوراً كضيف (P2)
+                اكتب اسمك للانضمام فوراً للغرفة
               </p>
             </div>
 
@@ -661,7 +691,7 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
               }}
             >
               <Sparkles className="w-5 h-5" />
-              {quickJoining ? "جاري الدخول..." : "انضمام كضيف الآن"}
+              {quickJoining ? "جاري الدخول..." : "انضمام الآن"}
             </button>
 
             <Link
@@ -680,12 +710,20 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
   // --- AUTHORIZED LIVE ROOM ---
   const activeRoom = room!;
   const myRole = phase.role;
-  const myName =
-    (myRole === "p1" ? players.p1?.name : players.p2?.name) || phase.name;
-  const partnerName =
-    myRole === "p1"
-      ? players.p2?.name || "الضيف"
-      : players.p1?.name || activeRoom.hostName || "المضيف";
+  const playerList = playersSnap.list;
+  const myName = playersSnap.map[myRole]?.name || phase.name;
+  const hostName = playersSnap.map.p1?.name || activeRoom.hostName || "المضيف";
+  const maxPlayers =
+    activeRoom.maxPlayers ?? getMaxPlayersForMode(activeRoomMode);
+  const isDuoRoom = maxPlayers <= 2;
+
+  const chatPartnerLabel =
+    playerList.length > 2
+      ? `جماعي (${playerList.length} لاعبين)`
+      : myRole === "p1"
+        ? playersSnap.map.p2?.name || "الضيف"
+        : hostName;
+
   const isHost = myRole === "p1";
   const currentGameMeta = GAMES_CATALOG.find((g) => g.id === activeRoom.mode);
 
@@ -698,7 +736,7 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
           roomCode={roomCode}
           room={activeRoom}
           myRole={myRole}
-          players={players}
+          playerList={playerList}
           pauseBusy={pauseBusy}
           callActive={callActive}
           onTogglePause={handleTogglePause}
@@ -709,7 +747,7 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
           <main className="flex-1 flex items-center justify-center">
             <WaitingLobby
               roomCode={activeRoom.guestCode || roomCode}
-              hostName={players.p1?.name || activeRoom.hostName}
+              hostName={hostName}
               roomMode={activeRoomMode}
             />
           </main>
@@ -772,8 +810,10 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
             {/* Render Menu or Selected Realtime Game */}
             {activeRoom.mode === "menu" && (
               <GameMenu
+                roomMode={activeRoomMode}
+                playerCount={playerList.length}
                 isHost={isHost}
-                hostName={players.p1?.name || activeRoom.hostName}
+                hostName={hostName}
                 busyMode={busyMode}
                 embarrassingMode={embarrassingMode}
                 togglingEmbarrassing={togglingEmbarrassing}
@@ -787,7 +827,43 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
                 roomCode={roomCode}
                 room={activeRoom}
                 myRole={myRole}
-                players={players}
+                playerList={playerList}
+              />
+            )}
+
+            {activeRoom.mode === "riddles" && (
+              <RiddlesGame
+                roomCode={roomCode}
+                room={activeRoom}
+                myRole={myRole}
+                playerList={playerList}
+              />
+            )}
+
+            {activeRoom.mode === "quick_trivia" && (
+              <QuickTriviaGame
+                roomCode={roomCode}
+                room={activeRoom}
+                myRole={myRole}
+                playerList={playerList}
+              />
+            )}
+
+            {activeRoom.mode === "bus_complete" && (
+              <BusCompleteGame
+                roomCode={roomCode}
+                room={activeRoom}
+                myRole={myRole}
+                playerList={playerList}
+              />
+            )}
+
+            {activeRoom.mode === "general_culture" && (
+              <GeneralCultureGame
+                roomCode={roomCode}
+                room={activeRoom}
+                myRole={myRole}
+                playerList={playerList}
               />
             )}
 
@@ -796,7 +872,7 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
                 roomCode={roomCode}
                 room={activeRoom}
                 myRole={myRole}
-                players={players}
+                playerList={playerList}
                 togglingEmbarrassing={togglingEmbarrassing}
                 onToggleEmbarrassing={handleToggleEmbarrassing}
               />
@@ -807,7 +883,7 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
                 roomCode={roomCode}
                 room={activeRoom}
                 myRole={myRole}
-                players={players}
+                playerList={playerList}
                 togglingEmbarrassing={togglingEmbarrassing}
                 onToggleEmbarrassing={handleToggleEmbarrassing}
               />
@@ -818,7 +894,7 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
                 roomCode={roomCode}
                 room={activeRoom}
                 myRole={myRole}
-                players={players}
+                playerList={playerList}
                 togglingEmbarrassing={togglingEmbarrassing}
                 onToggleEmbarrassing={handleToggleEmbarrassing}
               />
@@ -829,7 +905,7 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
                 roomCode={roomCode}
                 room={activeRoom}
                 myRole={myRole}
-                players={players}
+                playerList={playerList}
               />
             )}
 
@@ -838,7 +914,7 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
                 roomCode={roomCode}
                 room={activeRoom}
                 myRole={myRole}
-                players={players}
+                playerList={playerList}
                 togglingEmbarrassing={togglingEmbarrassing}
                 onToggleEmbarrassing={handleToggleEmbarrassing}
               />
@@ -846,7 +922,7 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
           </main>
         )}
 
-        {/* Feature 3: Synced Pause Game Overlay */}
+        {/* Synced Pause Game Overlay */}
         {isPaused && activeRoom.status === "active" && (
           <div className="fixed inset-0 z-[45] flex items-center justify-center bg-black/55 backdrop-blur-md px-4">
             <div className="cyber-card-yellow rounded-3xl p-6 w-full max-w-sm text-center space-y-5 shadow-2xl">
@@ -896,7 +972,7 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
           </div>
         )}
 
-        {/* Feature 2: Floating Message Notification Bubble */}
+        {/* Floating Message Notification Bubble */}
         <FloatingMessageBubble
           message={floatingBubbleMsg}
           onOpenChat={handleOpenChat}
@@ -912,26 +988,28 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
           onOpenChat={handleOpenChat}
         />
 
-        {/* Realtime Text + Safari-Fixed Voice Note Chat Drawer */}
+        {/* Realtime Group Text + Safari-Fixed Voice Note Chat Drawer */}
         <RoomChat
           roomCode={roomCode}
           myRole={myRole}
           myName={myName}
-          partnerName={partnerName}
+          partnerName={chatPartnerLabel}
           isOpen={chatOpen}
           onClose={() => setChatOpen(false)}
           onUnreadChange={handleUnreadChange}
           onIncomingMessageWhenClosed={handleIncomingWhenClosed}
-          onStartCall={activeRoom.status === "active" ? handleStartCall : undefined}
+          onStartCall={
+            activeRoom.status === "active" ? handleStartCall : undefined
+          }
         />
 
-        {/* Feature 5: WebRTC Direct Voice & Video Call Manager */}
+        {/* Draggable Mesh WebRTC Group Voice & Video Call Manager + 6 Live Filters */}
         {activeRoom.status === "active" && (
           <RoomCallManager
             roomCode={roomCode}
             myRole={myRole}
             myName={myName}
-            partnerName={partnerName}
+            isDuoRoom={isDuoRoom}
             outgoingTrigger={callTrigger}
             onCallActiveChange={setCallActive}
           />

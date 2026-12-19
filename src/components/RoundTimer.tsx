@@ -17,6 +17,8 @@ interface RoundTimerProps {
   timer?: RoundTimerState;
   roundCompleted: boolean;
   isRoomPaused?: boolean;
+  durationOptions?: Array<15 | 30 | 60>;
+  defaultDuration?: 15 | 30 | 60;
 }
 
 function computeDisplaySeconds(
@@ -41,8 +43,10 @@ export default function RoundTimer({
   timer,
   roundCompleted,
   isRoomPaused = false,
+  durationOptions = [15, 30],
+  defaultDuration = 15,
 }: RoundTimerProps) {
-  const effectiveTimer = timer ?? createDefaultTimer(15, false);
+  const effectiveTimer = timer ?? createDefaultTimer(defaultDuration, false);
   const [nowMs, setNowMs] = useState<number | null>(null);
   const [updating, setUpdating] = useState(false);
 
@@ -142,7 +146,8 @@ export default function RoundTimer({
   };
 
   const handleDurationClick = (e: React.MouseEvent<HTMLButtonElement>) => {
-    const dur: 15 | 30 = e.currentTarget.dataset.duration === "30" ? 30 : 15;
+    const raw = e.currentTarget.dataset.duration;
+    const dur: 15 | 30 | 60 = raw === "60" ? 60 : raw === "30" ? 30 : 15;
     expiredNotifiedRef.current = false;
     const now = Date.now();
     setNowMs(now);
@@ -287,7 +292,7 @@ export default function RoundTimer({
           <div className="flex items-center gap-1.5">
             {effectiveTimer.enabled && (
               <>
-                {([15, 30] as const).map((dur) => (
+                {durationOptions.map((dur) => (
                   <button
                     key={dur}
                     type="button"

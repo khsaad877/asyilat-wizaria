@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
+  Eye,
   EyeOff,
   Flame,
   Lock,
@@ -15,7 +16,9 @@ import RoundTimer from "@/components/RoundTimer";
 import {
   hostNextSecretVoteRound,
   hostResetQuestionBucket,
+  hostRevealRoundEarly,
   submitSecretVote,
+  type PlayerEntry,
 } from "@/lib/gameService";
 import {
   findWhoIsMoreById,
@@ -33,13 +36,13 @@ import {
   getQuestionBucketKey,
   markLocalQuestionUsed,
 } from "@/lib/usedQuestions";
-import type { PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
+import type { PlayerId, RoomDoc } from "@/lib/types";
 
 interface WhoIsMoreGameProps {
   roomCode: string;
   room: RoomDoc;
   myRole: PlayerId;
-  players: { p1: PlayerDoc | null; p2: PlayerDoc | null };
+  playerList: PlayerEntry[];
   togglingEmbarrassing: boolean;
   onToggleEmbarrassing: (next: boolean) => void;
 }
@@ -48,14 +51,15 @@ export default function WhoIsMoreGame({
   roomCode,
   room,
   myRole,
-  players,
+  playerList,
   togglingEmbarrassing,
   onToggleEmbarrassing,
 }: WhoIsMoreGameProps) {
   const [submitting, setSubmitting] = useState(false);
 
   const roomMode = resolveRoomMode(room.roomMode);
-  const embarrassingMode = Boolean(room.embarrassingMode);
+  const embarrassingMode =
+    roomMode === "kids" ? false : Boolean(room.embarrassingMode);
   const bucketKey = getQuestionBucketKey(
     roomMode,
     embarrassingMode,
@@ -71,7 +75,6 @@ export default function WhoIsMoreGame({
     deck[state?.order?.[state?.questionIndex ?? 0] ?? 0] ??
     deck[0];
 
-  // Record displayed question in device localStorage so it never repeats in future rooms
   useEffect(() => {
     if (!isExhausted && currentItem?.id) {
       markLocalQuestionUsed(bucketKey, currentItem.id);
@@ -83,20 +86,37 @@ export default function WhoIsMoreGame({
   const remainingCount = Math.max(0, deck.length - usedInRoomCount);
 
   const isHost = myRole === "p1";
-  const hostName = players.p1?.name || room.hostName || "المضيف";
-  const guestName = players.p2?.name || "الضيف";
+  const myEntry = playerList.find((p) => p.id === myRole);
+  const myAnswer = myEntry?.doc.lastAnswer ?? null;
 
-  const p1Answer = players.p1?.lastAnswer ?? null;
-  const p2Answer = players.p2?.lastAnswer ?? null;
-  const myAnswer = myRole === "p1" ? p1Answer : p2Answer;
-  const otherAnswered = myRole === "p1" ? p2Answer !== null : p1Answer !== null;
+  const answeredPlayers = playerList.filter(
+    (p) => p.doc.lastAnswer !== null && p.doc.lastAnswer !== undefined
+  );
+  const answeredCount = answeredPlayers.length;
+  const othersAnsweredCount = answeredPlayers.filter(
+    (p) => p.id !== myRole
+  ).length;
 
-  const bothRevealed = p1Answer !== null && p2Answer !== null;
-  const isMatched = bothRevealed && p1Answer === p2Answer;
+  const allRevealed =
+    Boolean(state?.revealedEarly) ||
+    (playerList.length >= 2 && answeredCount >= playerList.length);
 
-  const prevRevealedRef = useRef<boolean>(bothRevealed);
+  const isMatched = (() => {
+    if (!allRevealed || answeredPlayers.length < 2) return false;
+    const counts = new Map<string, number>();
+    for (const p of answeredPlayers) {
+      const a = p.doc.lastAnswer!;
+      counts.set(a, (counts.get(a) ?? 0) + 1);
+    }
+    const maxCount = Math.max(...counts.values());
+    return answeredPlayers.length === 2
+      ? maxCount === 2
+      : maxCount > answeredPlayers.length / 2;
+  })();
+
+  const prevRevealedRef = useRef<boolean>(allRevealed);
   useEffect(() => {
-    if (!prevRevealedRef.current && bothRevealed) {
+    if (!prevRevealedRef.current && allRevealed) {
       if (isMatched) {
         playWinFanfare();
         triggerHaptic("win");
@@ -105,11 +125,14 @@ export default function WhoIsMoreGame({
         triggerHaptic("tap");
       }
     }
-    prevRevealedRef.current = bothRevealed;
-  }, [bothRevealed, isMatched]);
+    prevRevealedRef.current = allRevealed;
+  }, [allRevealed, isMatched]);
 
-  const formatChoiceLabel = (choice: string) =>
-    choice === "p1" ? hostName : guestName;
+  const getPlayerName = (pid: string | null) => {
+    if (!pid) return "لم يصوّت";
+    const found = playerList.find((p) => p.id === pid);
+    return found?.doc.name || (pid === "p1" ? room.hostName : "لاعب");
+  };
 
   const handleVote = async (choice: PlayerId) => {
     if (myAnswer !== null || submitting || isExhausted) return;
@@ -118,6 +141,17 @@ export default function WhoIsMoreGame({
     setSubmitting(true);
     try {
       await submitSecretVote(roomCode, "who_is_more", myRole, choice);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRevealEarly = async () => {
+    if (!isHost || allRevealed || submitting) return;
+    playNeonClick();
+    setSubmitting(true);
+    try {
+      await hostRevealRoundEarly(roomCode, "who_is_more");
     } finally {
       setSubmitting(false);
     }
@@ -152,6 +186,7 @@ export default function WhoIsMoreGame({
   return (
     <div className="space-y-4">
       <EmbarrassingModeBar
+        roomMode={roomMode}
         enabled={embarrassingMode}
         isHost={isHost}
         busy={togglingEmbarrassing}
@@ -163,7 +198,7 @@ export default function WhoIsMoreGame({
           roomCode={roomCode}
           isHost={isHost}
           timer={room.gameState.timer}
-          roundCompleted={bothRevealed}
+          roundCompleted={allRevealed}
           isRoomPaused={Boolean(room.isPaused)}
         />
       )}
@@ -227,7 +262,7 @@ export default function WhoIsMoreGame({
               {currentItem.text}
             </h3>
 
-            {!bothRevealed && (
+            {!allRevealed && (
               <p
                 className="inline-flex items-center gap-1.5 text-xs"
                 style={{ color: "var(--text-muted)" }}
@@ -236,17 +271,17 @@ export default function WhoIsMoreGame({
                   className="w-3.5 h-3.5"
                   style={{ color: "var(--accent)" }}
                 />
-                التصويت سري — لا تظهر الإجابات إلا بعد اختياركما معاً
+                التصويت سري — صوّت {answeredCount} من {playerList.length} لاعبين
               </p>
             )}
           </div>
 
           {/* Voting Area (Before Reveal) */}
-          {!bothRevealed && (
+          {!allRevealed && (
             <div className="space-y-3">
               {myAnswer === null ? (
                 <>
-                  {otherAnswered && (
+                  {othersAnsweredCount > 0 && (
                     <div
                       className="text-center text-xs font-extrabold border rounded-xl py-2 px-3 animate-pulse"
                       style={{
@@ -255,49 +290,39 @@ export default function WhoIsMoreGame({
                         color: "var(--accent)",
                       }}
                     >
-                      الطرف الآخر سجّل تصويته سراً 🔒 — حان دورك!
+                      {playerList.length === 2
+                        ? "الطرف الآخر سجّل تصويته سراً 🔒 — حان دورك!"
+                        : `سجّل ${othersAnsweredCount} لاعبين تصويتهم سراً 🔒 — حان دورك!`}
                     </div>
                   )}
                   <div className="grid grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => handleVote("p1")}
-                      className="cyber-card-pink rounded-2xl p-5 text-center space-y-2 hover:scale-[1.02] active:scale-[0.97] transition cursor-pointer"
-                    >
-                      <div
-                        className="text-xs font-bold"
-                        style={{ color: "var(--p1)" }}
-                      >
-                        المضيف
-                      </div>
-                      <div
-                        className="text-lg font-black truncate"
-                        style={{ color: "var(--text-primary)" }}
-                      >
-                        {hostName}
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => handleVote("p2")}
-                      className="cyber-card rounded-2xl p-5 text-center space-y-2 hover:scale-[1.02] active:scale-[0.97] transition cursor-pointer"
-                    >
-                      <div
-                        className="text-xs font-bold"
-                        style={{ color: "var(--p2)" }}
-                      >
-                        الضيف
-                      </div>
-                      <div
-                        className="text-lg font-black truncate"
-                        style={{ color: "var(--text-primary)" }}
-                      >
-                        {guestName}
-                      </div>
-                    </button>
+                    {playerList.map(({ id, doc }) => {
+                      const isP1 = id === "p1";
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => handleVote(id)}
+                          className={`${
+                            isP1 ? "cyber-card-pink" : "cyber-card"
+                          } rounded-2xl p-4 sm:p-5 text-center space-y-1.5 hover:scale-[1.02] active:scale-[0.97] transition cursor-pointer`}
+                        >
+                          <div
+                            className="text-[11px] font-bold"
+                            style={{ color: isP1 ? "var(--p1)" : "var(--p2)" }}
+                          >
+                            {isP1 ? "المضيف" : "لاعب"}
+                          </div>
+                          <div
+                            className="text-base sm:text-lg font-black truncate"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            {doc.name}
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </>
               ) : (
@@ -316,18 +341,36 @@ export default function WhoIsMoreGame({
                     className="text-base font-black"
                     style={{ color: "var(--text-primary)" }}
                   >
-                    تم حفظ اختيارك سراً ({formatChoiceLabel(myAnswer)})
+                    تم حفظ اختيارك سراً ({getPlayerName(myAnswer)})
                   </div>
                   <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                    بانتظار الطرف الآخر يختار عشان تنكشف النتيجة معاً...
+                    بانتظار بقية اللاعبين ({answeredCount}/{playerList.length})
+                    لتنكشف النتيجة معاً...
                   </p>
                 </div>
+              )}
+
+              {isHost && answeredCount > 0 && playerList.length > 2 && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleRevealEarly}
+                  className="w-full py-2.5 px-4 rounded-2xl border text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                  style={{
+                    background: "var(--surface-card)",
+                    borderColor: "var(--accent-border)",
+                    color: "var(--accent)",
+                  }}
+                >
+                  <Eye className="w-4 h-4" />
+                  كشف التصويت الآن بدون انتظار البقية
+                </button>
               )}
             </div>
           )}
 
           {/* Reveal Result Area */}
-          {bothRevealed && (
+          {allRevealed && (
             <div className="space-y-3">
               <div
                 className={`rounded-2xl p-4 text-center border font-black ${
@@ -348,55 +391,48 @@ export default function WhoIsMoreGame({
                 }
               >
                 {isMatched ? (
-                  <div className="flex items-center justify-center gap-2 text-lg">
+                  <div className="flex items-center justify-center gap-2 text-base sm:text-lg">
                     <Flame className="w-5 h-5" />
-                    توافق وزاري! اتفقتما (+1 توافق) 🔥
+                    توافق وزاري! اتفقت الأغلبية (+1 توافق) 🔥
                   </div>
                 ) : (
-                  <div className="text-base">
-                    اختلف الرأي هالمرة! 😅 شوفوا كل واحد مين اختار:
+                  <div className="text-sm sm:text-base">
+                    انقسمت الآراء هالمرة! 😅 شوفوا كل واحد مين اختار:
                   </div>
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="cyber-card-pink rounded-2xl p-4 text-center space-y-1.5">
-                  <div
-                    className="text-[11px] font-bold"
-                    style={{ color: "var(--p1)" }}
-                  >
-                    اختيار {hostName}
-                  </div>
-                  <div
-                    className="inline-flex items-center gap-1.5 text-lg font-black"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <CheckCircle2
-                      className="w-4 h-4"
-                      style={{ color: "var(--p1)" }}
-                    />
-                    {formatChoiceLabel(p1Answer)}
-                  </div>
-                </div>
-
-                <div className="cyber-card rounded-2xl p-4 text-center space-y-1.5">
-                  <div
-                    className="text-[11px] font-bold"
-                    style={{ color: "var(--p2)" }}
-                  >
-                    اختيار {guestName}
-                  </div>
-                  <div
-                    className="inline-flex items-center gap-1.5 text-lg font-black"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <CheckCircle2
-                      className="w-4 h-4"
-                      style={{ color: "var(--p2)" }}
-                    />
-                    {formatChoiceLabel(p2Answer)}
-                  </div>
-                </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                {playerList.map(({ id, doc }) => {
+                  const isP1 = id === "p1";
+                  return (
+                    <div
+                      key={id}
+                      className={`${
+                        isP1 ? "cyber-card-pink" : "cyber-card"
+                      } rounded-2xl p-3.5 text-center space-y-1`}
+                    >
+                      <div
+                        className="text-[11px] font-bold truncate"
+                        style={{ color: isP1 ? "var(--p1)" : "var(--p2)" }}
+                      >
+                        اختيار {doc.name}
+                      </div>
+                      <div
+                        className="inline-flex items-center justify-center gap-1 text-base font-black max-w-full truncate"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        <CheckCircle2
+                          className="w-4 h-4 shrink-0"
+                          style={{ color: isP1 ? "var(--p1)" : "var(--p2)" }}
+                        />
+                        <span className="truncate">
+                          {getPlayerName(doc.lastAnswer)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
               {isHost ? (

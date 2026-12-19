@@ -4,8 +4,10 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { RotateCcw, Sparkles, Trophy } from "lucide-react";
 import {
   flipMemoryCard,
+  getNextTurnPlayer,
   hostResetCurrentGame,
   resolveMemoryMismatch,
+  type PlayerEntry,
 } from "@/lib/gameService";
 import {
   getModeMemorySymbols,
@@ -19,13 +21,13 @@ import {
   playWinFanfare,
   triggerHaptic,
 } from "@/lib/soundEffects";
-import type { PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
+import type { PlayerId, RoomDoc } from "@/lib/types";
 
 interface MemoryGameProps {
   roomCode: string;
   room: RoomDoc;
   myRole: PlayerId;
-  players: { p1: PlayerDoc | null; p2: PlayerDoc | null };
+  playerList: PlayerEntry[];
 }
 
 function getToneCssVars(tone: ModeMemorySymbol["tone"]): {
@@ -41,14 +43,13 @@ export default function MemoryGame({
   roomCode,
   room,
   myRole,
-  players,
+  playerList,
 }: MemoryGameProps) {
   const [submitting, setSubmitting] = useState(false);
   const mismatchTimerRef = useRef<number | null>(null);
 
   const roomMode = resolveRoomMode(room.roomMode);
 
-  // Build symbol lookup prioritizing current roomMode with fallback to all modes
   const symbolMap = useMemo(() => {
     const map = new Map<string, ModeMemorySymbol>();
     Object.values(MODE_MEMORY_SYMBOLS).forEach((list) => {
@@ -67,18 +68,20 @@ export default function MemoryGame({
     flippedIndices: [],
     isLocked: false,
     lockedAt: null,
-    memoryScores: { p1: 0, p2: 0 },
+    memoryScores: {},
     winner: null,
     lastMatchBy: null,
   };
 
-  const prevWinnerRef = useRef<typeof meta.winner>(meta.winner);
-  const prevTotalMatchesRef = useRef<number>(
-    meta.memoryScores.p1 + meta.memoryScores.p2
+  const totalMatches = Object.values(meta.memoryScores ?? {}).reduce(
+    (sum, n) => sum + (n ?? 0),
+    0
   );
 
+  const prevWinnerRef = useRef<typeof meta.winner>(meta.winner);
+  const prevTotalMatchesRef = useRef<number>(totalMatches);
+
   useEffect(() => {
-    const totalMatches = meta.memoryScores.p1 + meta.memoryScores.p2;
     if (prevWinnerRef.current === null && meta.winner !== null) {
       playWinFanfare();
       triggerHaptic("win");
@@ -88,13 +91,16 @@ export default function MemoryGame({
     }
     prevWinnerRef.current = meta.winner;
     prevTotalMatchesRef.current = totalMatches;
-  }, [meta.winner, meta.memoryScores.p1, meta.memoryScores.p2]);
+  }, [meta.winner, totalMatches]);
 
   const isHost = myRole === "p1";
   const isMyTurn =
     room.currentTurn === myRole && !meta.isLocked && meta.winner === null;
-  const hostName = players.p1?.name || room.hostName || "المضيف";
-  const guestName = players.p2?.name || "الضيف";
+
+  const activePlayerName =
+    playerList.find((p) => p.id === room.currentTurn)?.doc.name ||
+    room.hostName ||
+    "اللاعب";
 
   useEffect(() => {
     return () => {
@@ -107,14 +113,14 @@ export default function MemoryGame({
   useEffect(() => {
     if (!isHost || !meta.isLocked || meta.flippedIndices.length !== 2) return;
     const [i1, i2] = meta.flippedIndices;
-    const nextTurn: PlayerId = room.currentTurn === "p1" ? "p2" : "p1";
+    const nextTurn = getNextTurnPlayer(room, room.currentTurn);
 
     const fallbackId = window.setTimeout(() => {
       void resolveMemoryMismatch(roomCode, [i1, i2], nextTurn);
     }, 1600);
 
     return () => window.clearTimeout(fallbackId);
-  }, [isHost, meta.isLocked, meta.flippedIndices, room.currentTurn, roomCode]);
+  }, [isHost, meta.isLocked, meta.flippedIndices, room, roomCode]);
 
   const handleCardTap = async (cardIndex: number) => {
     if (!isMyTurn || submitting) return;
@@ -152,45 +158,44 @@ export default function MemoryGame({
   };
 
   const winnerText = (() => {
-    if (meta.winner === "p1") return `فاز ${hostName} في الذاكرة! 🧠🎉`;
-    if (meta.winner === "p2") return `فاز ${guestName} في الذاكرة! 🧠🎉`;
+    if (!meta.winner) return null;
     if (meta.winner === "draw") return "تعادل في الذاكرة! ذكاء متكافئ 🤝";
-    return null;
+    const winnerName =
+      playerList.find((p) => p.id === meta.winner)?.doc.name || "اللاعب";
+    return `فاز ${winnerName} في الذاكرة! 🧠🎉`;
   })();
 
   return (
     <div className="space-y-4">
-      {/* Round Pair Scores */}
-      <div className="grid grid-cols-2 gap-2.5">
-        <div className="cyber-card-pink rounded-2xl px-3.5 py-2.5 flex items-center justify-between">
-          <div
-            className="text-xs font-bold truncate"
-            style={{ color: "var(--p1)" }}
-          >
-            تطابقات {hostName}
-          </div>
-          <span
-            className="text-xl font-black text-glow-pink tabular-nums"
-            style={{ color: "var(--p1)" }}
-          >
-            {meta.memoryScores.p1}
-          </span>
-        </div>
-
-        <div className="cyber-card rounded-2xl px-3.5 py-2.5 flex items-center justify-between">
-          <div
-            className="text-xs font-bold truncate"
-            style={{ color: "var(--p2)" }}
-          >
-            تطابقات {guestName}
-          </div>
-          <span
-            className="text-xl font-black text-glow-cyan tabular-nums"
-            style={{ color: "var(--p2)" }}
-          >
-            {meta.memoryScores.p2}
-          </span>
-        </div>
+      {/* Round Pair Scores for All Players */}
+      <div className="grid grid-cols-2 gap-2">
+        {playerList.map(({ id, doc }) => {
+          const isP1 = id === "p1";
+          const score = meta.memoryScores?.[id] ?? 0;
+          return (
+            <div
+              key={id}
+              className={`${
+                isP1 ? "cyber-card-pink" : "cyber-card"
+              } rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2`}
+            >
+              <div
+                className="text-xs font-bold truncate"
+                style={{ color: isP1 ? "var(--p1)" : "var(--p2)" }}
+              >
+                {doc.name}
+              </div>
+              <span
+                className={`text-lg font-black tabular-nums ${
+                  isP1 ? "text-glow-pink" : "text-glow-cyan"
+                }`}
+                style={{ color: isP1 ? "var(--p1)" : "var(--p2)" }}
+              >
+                {score}
+              </span>
+            </div>
+          );
+        })}
       </div>
 
       {/* Turn / Status Banner */}
@@ -232,10 +237,7 @@ export default function MemoryGame({
               : "⚡ دورك الآن! افتح بطاقتين متطابقتين"}
           </span>
         ) : (
-          <span>
-            بانتظار {room.currentTurn === "p1" ? hostName : guestName} يكشف
-            بطاقتين...
-          </span>
+          <span>بانتظار {activePlayerName} يكشف بطاقتين...</span>
         )}
       </div>
 
@@ -322,7 +324,6 @@ export default function MemoryGame({
         </div>
       </div>
 
-      {/* Host Rematch Button when completed */}
       {isHost && meta.winner !== null && (
         <button
           type="button"

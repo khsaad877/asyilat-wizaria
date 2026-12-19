@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Check,
   Clock,
   Copy,
+  Crown,
   HeartHandshake,
   Pause,
   Phone,
@@ -14,27 +15,28 @@ import {
   Shield,
   Sparkles,
   Trophy,
+  Users,
   Video,
   Volume2,
   VolumeX,
 } from "lucide-react";
 import AppLogoMark from "@/components/AppLogoMark";
 import ThemeSwitcher from "@/components/ThemeSwitcher";
-import { hostResetScores } from "@/lib/gameService";
+import { hostResetScores, type PlayerEntry } from "@/lib/gameService";
 import { resolveRoomMode } from "@/lib/modeData";
 import {
   playNeonClick,
   triggerHaptic,
   useSoundMute,
 } from "@/lib/soundEffects";
-import { getModeMeta } from "@/lib/themes";
-import type { CallType, PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
+import { getMaxPlayersForMode, getModeMeta } from "@/lib/themes";
+import type { CallType, PlayerId, RoomDoc } from "@/lib/types";
 
 interface RoomHeaderProps {
   roomCode: string;
   room: RoomDoc;
   myRole: PlayerId;
-  players: { p1: PlayerDoc | null; p2: PlayerDoc | null };
+  playerList: PlayerEntry[];
   pauseBusy: boolean;
   callActive: boolean;
   onTogglePause: () => void;
@@ -45,7 +47,7 @@ export default function RoomHeader({
   roomCode,
   room,
   myRole,
-  players,
+  playerList,
   pauseBusy,
   callActive,
   onTogglePause,
@@ -58,17 +60,39 @@ export default function RoomHeader({
 
   const roomMode = resolveRoomMode(room.roomMode);
   const modeMeta = getModeMeta(roomMode);
+  const maxPlayers = room.maxPlayers ?? getMaxPlayersForMode(roomMode);
   const isHost = myRole === "p1";
-  const hostName = players.p1?.name || room.hostName || "المضيف";
-  const guestName = players.p2?.name || "بانتظار الضيف...";
   const displayCode = room.guestCode || roomCode;
   const isActiveRoom = room.status === "active";
   const isPaused = Boolean(room.isPaused);
 
-  const otherPlayer = myRole === "p1" ? players.p2 : players.p1;
-  const otherPlayerName = myRole === "p1" ? guestName : hostName;
-  const isPartnerAway =
-    isActiveRoom && otherPlayer !== null && otherPlayer.presence === "away";
+  const p1 = playerList.find((p) => p.id === "p1")?.doc ?? null;
+  const p2 = playerList.find((p) => p.id === "p2")?.doc ?? null;
+  const hostName = p1?.name || room.hostName || "المضيف";
+  const guestName = p2?.name || "بانتظار الضيف...";
+
+  // Check ALL other players for Away status
+  const awayOthers = useMemo(
+    () =>
+      isActiveRoom
+        ? playerList.filter(
+            (p) => p.id !== myRole && p.doc.presence === "away"
+          )
+        : [],
+    [isActiveRoom, myRole, playerList]
+  );
+
+  // Ranked leaderboard when 3+ players are in the room
+  const rankedPlayers = useMemo(() => {
+    return [...playerList]
+      .map((entry) => ({
+        ...entry,
+        score: room.scores?.[entry.id] ?? 0,
+      }))
+      .sort((a, b) => b.score - a.score);
+  }, [playerList, room.scores]);
+
+  const topScore = rankedPlayers[0]?.score ?? 0;
 
   const showToast = (msg: string) => {
     setFeedbackMsg(msg);
@@ -225,7 +249,7 @@ export default function RoomHeader({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {/* Voice & Video Call Buttons + Pause Button (when room active) */}
+            {/* Voice & Video Call Buttons + Pause Button */}
             {isActiveRoom && (
               <>
                 <button
@@ -345,8 +369,8 @@ export default function RoomHeader({
           </div>
         </div>
 
-        {/* Partner Away Live Indicator Banner */}
-        {isPartnerAway && (
+        {/* Live Presence Away Indicator Banner (works for 2 to 8 players) */}
+        {awayOthers.length > 0 && (
           <div
             role="status"
             className="rounded-xl px-3 py-1.5 border text-xs font-extrabold flex items-center justify-center gap-1.5 animate-pulse"
@@ -357,7 +381,11 @@ export default function RoomHeader({
             }}
           >
             <Clock className="w-3.5 h-3.5 shrink-0" />
-            <span>الطرف الآخر ({otherPlayerName}) خارج التطبيق الآن ⏳</span>
+            <span className="truncate">
+              {awayOthers.length === 1
+                ? `${awayOthers[0].doc.name} خارج التطبيق الآن ⏳`
+                : `خارج التطبيق الآن: ${awayOthers.map((p) => p.doc.name).join("، ")} ⏳`}
+            </span>
           </div>
         )}
 
@@ -376,7 +404,7 @@ export default function RoomHeader({
           </div>
         )}
 
-        {/* Cumulative Scoreboard Strip */}
+        {/* Cumulative Scoreboard / Ranked Leaderboard Strip */}
         <div
           className="rounded-2xl border p-2 space-y-2"
           style={{
@@ -386,158 +414,254 @@ export default function RoomHeader({
         >
           <div className="flex items-center justify-between px-1 gap-2">
             <div
-              className="inline-flex items-center gap-1.5 text-[10px] font-extrabold"
+              className="inline-flex items-center gap-1.5 text-[10px] font-extrabold min-w-0"
               style={{ color: "var(--text-muted)" }}
             >
-              <Trophy className="w-3 h-3" style={{ color: "var(--accent)" }} />
-              <span>لوحة النقاط</span>
+              <Trophy
+                className="w-3 h-3 shrink-0"
+                style={{ color: "var(--accent)" }}
+              />
+              <span>
+                {playerList.length > 2 ? "ترتيب اللاعبين" : "لوحة النقاط"}
+              </span>
               <span>•</span>
-              <span style={{ color: "var(--text-primary)" }}>
+              <span className="truncate" style={{ color: "var(--text-primary)" }}>
                 {modeMeta.emoji} {modeMeta.shortTitle}
               </span>
+              {maxPlayers > 2 && (
+                <span
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md border tabular-nums shrink-0"
+                  style={{
+                    background: "var(--p2-soft)",
+                    borderColor: "var(--p2-border)",
+                    color: "var(--p2)",
+                  }}
+                >
+                  <Users className="w-2.5 h-2.5" />
+                  {playerList.length}/{maxPlayers}
+                </span>
+              )}
             </div>
 
-            {/* Host-Only Reset Scores Button */}
-            {isHost && (
-              <button
-                type="button"
-                disabled={resettingScores}
-                onClick={handleResetScores}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold border transition cursor-pointer ${
-                  confirmReset ? "animate-pulse" : ""
-                }`}
-                style={
-                  confirmReset
-                    ? {
-                        background: "var(--p1)",
-                        borderColor: "var(--p1)",
-                        color: "var(--p1-on)",
-                      }
-                    : {
-                        background: "var(--surface-input)",
-                        borderColor: "var(--p1-border)",
-                        color: "var(--p1)",
-                      }
-                }
-              >
-                <RotateCcw className="w-3 h-3" />
-                {confirmReset ? "اضغط للتأكيد" : "تصفير النقاط"}
-              </button>
-            )}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {playerList.length > 2 && (
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-extrabold tabular-nums"
+                  style={{
+                    background: "var(--accent-soft)",
+                    borderColor: "var(--accent-border)",
+                    color: "var(--accent)",
+                  }}
+                >
+                  <HeartHandshake className="w-3 h-3" />
+                  توافق {room.scores?.matchCount ?? 0}
+                </span>
+              )}
+
+              {isHost && (
+                <button
+                  type="button"
+                  disabled={resettingScores}
+                  onClick={handleResetScores}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold border transition cursor-pointer ${
+                    confirmReset ? "animate-pulse" : ""
+                  }`}
+                  style={
+                    confirmReset
+                      ? {
+                          background: "var(--p1)",
+                          borderColor: "var(--p1)",
+                          color: "var(--p1-on)",
+                        }
+                      : {
+                          background: "var(--surface-input)",
+                          borderColor: "var(--p1-border)",
+                          color: "var(--p1)",
+                        }
+                  }
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  {confirmReset ? "تأكيد" : "تصفير"}
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
-            {/* Host Cumulative Score + Presence Dot */}
-            <div
-              className="flex items-center justify-between px-2.5 py-1.5 rounded-xl border"
-              style={{
-                background: "var(--surface-input)",
-                borderColor: "var(--p1-border)",
-              }}
-            >
-              <div className="min-w-0">
-                <div
-                  className="flex items-center gap-1 text-[10px] font-bold truncate"
-                  style={{ color: "var(--p1)" }}
-                >
-                  <span
-                    title={
-                      players.p1?.presence === "away" ? "خارج التطبيق" : "متصل"
-                    }
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      players.p1?.presence === "away"
-                        ? "bg-amber-400"
-                        : "bg-emerald-400"
-                    }`}
-                  />
-                  P1 • المضيف
-                </div>
-                <div
-                  className="text-xs font-extrabold truncate"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  {hostName}
-                </div>
-              </div>
-              <span
-                className="text-xl font-black text-glow-pink tabular-nums mr-1"
-                style={{ color: "var(--p1)" }}
-              >
-                {room.scores?.p1 ?? 0}
-              </span>
-            </div>
-
-            {/* Match / Compatibility Counter */}
-            <div
-              className="flex flex-col items-center justify-center px-2 py-1.5 rounded-xl border"
-              style={{
-                background: "var(--surface-input)",
-                borderColor: "var(--accent-border)",
-              }}
-            >
+          {playerList.length <= 2 ? (
+            <div className="grid grid-cols-3 gap-2">
+              {/* Host Cumulative Score */}
               <div
-                className="flex items-center gap-1 text-[10px] font-bold"
-                style={{ color: "var(--accent)" }}
+                className="flex items-center justify-between px-2.5 py-1.5 rounded-xl border"
+                style={{
+                  background: "var(--surface-input)",
+                  borderColor: "var(--p1-border)",
+                }}
               >
-                <HeartHandshake className="w-3 h-3" />
-                التوافق
-              </div>
-              <span
-                className="text-xl font-black text-glow-yellow tabular-nums leading-tight"
-                style={{ color: "var(--accent)" }}
-              >
-                {room.scores?.matchCount ?? 0}
-              </span>
-            </div>
-
-            {/* Guest Cumulative Score + Presence Dot */}
-            <div
-              className="flex items-center justify-between px-2.5 py-1.5 rounded-xl border"
-              style={{
-                background: "var(--surface-input)",
-                borderColor: "var(--p2-border)",
-              }}
-            >
-              <div className="min-w-0">
-                <div
-                  className="flex items-center gap-1 text-[10px] font-bold truncate"
-                  style={{ color: "var(--p2)" }}
-                >
-                  {players.p2 && (
+                <div className="min-w-0">
+                  <div
+                    className="flex items-center gap-1 text-[10px] font-bold truncate"
+                    style={{ color: "var(--p1)" }}
+                  >
                     <span
-                      title={
-                        players.p2.presence === "away" ? "خارج التطبيق" : "متصل"
-                      }
+                      title={p1?.presence === "away" ? "خارج التطبيق" : "متصل"}
                       className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        players.p2.presence === "away"
+                        p1?.presence === "away"
                           ? "bg-amber-400"
                           : "bg-emerald-400"
                       }`}
                     />
-                  )}
-                  P2 • الضيف
+                    P1 • المضيف
+                  </div>
+                  <div
+                    className="text-xs font-extrabold truncate"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {hostName}
+                  </div>
                 </div>
-                <div
-                  className={`text-xs font-extrabold truncate ${
-                    players.p2 ? "" : "italic"
-                  }`}
-                  style={{
-                    color: players.p2
-                      ? "var(--text-primary)"
-                      : "var(--text-muted)",
-                  }}
+                <span
+                  className="text-xl font-black text-glow-pink tabular-nums mr-1"
+                  style={{ color: "var(--p1)" }}
                 >
-                  {guestName}
-                </div>
+                  {room.scores?.p1 ?? 0}
+                </span>
               </div>
-              <span
-                className="text-xl font-black text-glow-cyan tabular-nums mr-1"
-                style={{ color: "var(--p2)" }}
+
+              {/* Match / Compatibility Counter */}
+              <div
+                className="flex flex-col items-center justify-center px-2 py-1.5 rounded-xl border"
+                style={{
+                  background: "var(--surface-input)",
+                  borderColor: "var(--accent-border)",
+                }}
               >
-                {room.scores?.p2 ?? 0}
-              </span>
+                <div
+                  className="flex items-center gap-1 text-[10px] font-bold"
+                  style={{ color: "var(--accent)" }}
+                >
+                  <HeartHandshake className="w-3 h-3" />
+                  التوافق
+                </div>
+                <span
+                  className="text-xl font-black text-glow-yellow tabular-nums leading-tight"
+                  style={{ color: "var(--accent)" }}
+                >
+                  {room.scores?.matchCount ?? 0}
+                </span>
+              </div>
+
+              {/* Guest Cumulative Score */}
+              <div
+                className="flex items-center justify-between px-2.5 py-1.5 rounded-xl border"
+                style={{
+                  background: "var(--surface-input)",
+                  borderColor: "var(--p2-border)",
+                }}
+              >
+                <div className="min-w-0">
+                  <div
+                    className="flex items-center gap-1 text-[10px] font-bold truncate"
+                    style={{ color: "var(--p2)" }}
+                  >
+                    {p2 && (
+                      <span
+                        title={
+                          p2.presence === "away" ? "خارج التطبيق" : "متصل"
+                        }
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          p2.presence === "away"
+                            ? "bg-amber-400"
+                            : "bg-emerald-400"
+                        }`}
+                      />
+                    )}
+                    P2 • الضيف
+                  </div>
+                  <div
+                    className={`text-xs font-extrabold truncate ${
+                      p2 ? "" : "italic"
+                    }`}
+                    style={{
+                      color: p2 ? "var(--text-primary)" : "var(--text-muted)",
+                    }}
+                  >
+                    {guestName}
+                  </div>
+                </div>
+                <span
+                  className="text-xl font-black text-glow-cyan tabular-nums mr-1"
+                  style={{ color: "var(--p2)" }}
+                >
+                  {room.scores?.p2 ?? 0}
+                </span>
+              </div>
             </div>
-          </div>
+          ) : (
+            /* Multiplayer Ranked Strip (3 to 8 Players) */
+            <div
+              className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+              style={{ scrollbarWidth: "none" }}
+            >
+              {rankedPlayers.map((entry, idx) => {
+                const isLeader = topScore > 0 && entry.score === topScore;
+                const isMe = entry.id === myRole;
+                return (
+                  <div
+                    key={entry.id}
+                    className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border shrink-0"
+                    style={{
+                      background: isMe
+                        ? "var(--p1-soft)"
+                        : "var(--surface-input)",
+                      borderColor: isLeader
+                        ? "var(--accent)"
+                        : isMe
+                        ? "var(--p1-border)"
+                        : "var(--border-subtle)",
+                    }}
+                  >
+                    <div className="flex items-center gap-1">
+                      {isLeader ? (
+                        <Crown
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: "var(--accent)" }}
+                        />
+                      ) : (
+                        <span
+                          className="text-[10px] font-black tabular-nums"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          #{idx + 1}
+                        </span>
+                      )}
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          entry.doc.presence === "away"
+                            ? "bg-amber-400"
+                            : "bg-emerald-400"
+                        }`}
+                      />
+                      <span
+                        className="text-xs font-extrabold max-w-[76px] truncate"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {entry.doc.name}
+                      </span>
+                    </div>
+                    <span
+                      className="text-sm font-black tabular-nums"
+                      style={{
+                        color:
+                          entry.id === "p1" ? "var(--p1)" : "var(--p2)",
+                      }}
+                    >
+                      {entry.score}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     </header>

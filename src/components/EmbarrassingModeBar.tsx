@@ -2,8 +2,10 @@
 
 import React from "react";
 import { Flame } from "lucide-react";
+import type { RoomMode } from "@/lib/types";
 
 interface EmbarrassingModeBarProps {
+  roomMode?: RoomMode;
   enabled: boolean;
   isHost: boolean;
   busy?: boolean;
@@ -11,14 +13,19 @@ interface EmbarrassingModeBarProps {
 }
 
 /**
- * Synced "محرجة جداً 🔥" toggle bar for Host (and live status indicator for Guest)
+ * Synced "محرجة جداً 🔥" toggle bar for Host (and live status indicator for Guests).
+ * Automatically hidden and disabled inside Kids Mode.
  */
 export default function EmbarrassingModeBar({
+  roomMode,
   enabled,
   isHost,
   busy = false,
   onToggle,
 }: EmbarrassingModeBarProps) {
+  if (roomMode === "kids") {
+    return null;
+  }
   return (
     <div
       className={`rounded-2xl px-3.5 py-2.5 border flex items-center justify-between gap-2.5 transition-all ${

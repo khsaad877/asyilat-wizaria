@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Brain,
   CheckCircle2,
+  Eye,
   EyeOff,
   Flame,
   HeartHandshake,
@@ -18,7 +19,9 @@ import {
   hostAwardMindMeldMatch,
   hostNextMindMeldRound,
   hostResetQuestionBucket,
+  hostRevealRoundEarly,
   submitMindMeldAnswer,
+  type PlayerEntry,
 } from "@/lib/gameService";
 import {
   findMindMeldById,
@@ -36,13 +39,13 @@ import {
   getQuestionBucketKey,
   markLocalQuestionUsed,
 } from "@/lib/usedQuestions";
-import type { PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
+import type { PlayerId, RoomDoc } from "@/lib/types";
 
 interface MindMeldGameProps {
   roomCode: string;
   room: RoomDoc;
   myRole: PlayerId;
-  players: { p1: PlayerDoc | null; p2: PlayerDoc | null };
+  playerList: PlayerEntry[];
   togglingEmbarrassing: boolean;
   onToggleEmbarrassing: (next: boolean) => void;
 }
@@ -51,7 +54,7 @@ export default function MindMeldGame({
   roomCode,
   room,
   myRole,
-  players,
+  playerList,
   togglingEmbarrassing,
   onToggleEmbarrassing,
 }: MindMeldGameProps) {
@@ -59,7 +62,8 @@ export default function MindMeldGame({
   const [submitting, setSubmitting] = useState(false);
 
   const roomMode = resolveRoomMode(room.roomMode);
-  const embarrassingMode = Boolean(room.embarrassingMode);
+  const embarrassingMode =
+    roomMode === "kids" ? false : Boolean(room.embarrassingMode);
   const bucketKey = getQuestionBucketKey(
     roomMode,
     embarrassingMode,
@@ -86,15 +90,21 @@ export default function MindMeldGame({
   const remainingCount = Math.max(0, deck.length - usedInRoomCount);
 
   const isHost = myRole === "p1";
-  const hostName = players.p1?.name || room.hostName || "المضيف";
-  const guestName = players.p2?.name || "الضيف";
+  const myEntry = playerList.find((p) => p.id === myRole);
+  const myAnswer = myEntry?.doc.lastAnswer ?? null;
 
-  const p1Answer = players.p1?.lastAnswer ?? null;
-  const p2Answer = players.p2?.lastAnswer ?? null;
-  const myAnswer = myRole === "p1" ? p1Answer : p2Answer;
-  const otherAnswered = myRole === "p1" ? p2Answer !== null : p1Answer !== null;
+  const answeredPlayers = playerList.filter(
+    (p) => p.doc.lastAnswer !== null && p.doc.lastAnswer !== undefined
+  );
+  const answeredCount = answeredPlayers.length;
+  const othersAnsweredCount = answeredPlayers.filter(
+    (p) => p.id !== myRole
+  ).length;
 
-  const bothRevealed = p1Answer !== null && p2Answer !== null;
+  const allRevealed =
+    Boolean(state?.revealedEarly) ||
+    (playerList.length >= 2 && answeredCount >= playerList.length);
+
   const alreadyAwarded =
     state !== undefined && state.awardedForRound === state.roundNumber;
 
@@ -122,8 +132,19 @@ export default function MindMeldGame({
     }
   };
 
+  const handleRevealEarly = async () => {
+    if (!isHost || allRevealed || submitting) return;
+    playNeonClick();
+    setSubmitting(true);
+    try {
+      await hostRevealRoundEarly(roomCode, "mind_meld");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleAwardMatch = async () => {
-    if (!isHost || !bothRevealed || alreadyAwarded || submitting) return;
+    if (!isHost || !allRevealed || alreadyAwarded || submitting) return;
     playNeonClick();
     setSubmitting(true);
     try {
@@ -163,6 +184,7 @@ export default function MindMeldGame({
   return (
     <div className="space-y-4">
       <EmbarrassingModeBar
+        roomMode={roomMode}
         enabled={embarrassingMode}
         isHost={isHost}
         busy={togglingEmbarrassing}
@@ -174,7 +196,7 @@ export default function MindMeldGame({
           roomCode={roomCode}
           isHost={isHost}
           timer={room.gameState.timer}
-          roundCompleted={bothRevealed}
+          roundCompleted={allRevealed}
           isRoomPaused={Boolean(room.isPaused)}
         />
       )}
@@ -240,7 +262,7 @@ export default function MindMeldGame({
               {currentItem.text}
             </h3>
 
-            {!bothRevealed && (
+            {!allRevealed && (
               <p
                 className="inline-flex items-center gap-1.5 text-xs"
                 style={{ color: "var(--text-muted)" }}
@@ -249,17 +271,18 @@ export default function MindMeldGame({
                   className="w-3.5 h-3.5"
                   style={{ color: "var(--p1)" }}
                 />
-                اكتب إجابتك سراً — ستنكشف الإجابتان معاً بعد إرسالكما
+                اكتب إجابتك سراً — أرسل {answeredCount} من {playerList.length}{" "}
+                لاعبين
               </p>
             )}
           </div>
 
           {/* Secret Input Form */}
-          {!bothRevealed && (
+          {!allRevealed && (
             <div className="space-y-3">
               {myAnswer === null ? (
                 <form onSubmit={handleSubmit} className="space-y-3">
-                  {otherAnswered && (
+                  {othersAnsweredCount > 0 && (
                     <div
                       className="text-center text-xs font-extrabold border rounded-xl py-2 px-3 animate-pulse"
                       style={{
@@ -268,7 +291,9 @@ export default function MindMeldGame({
                         color: "var(--accent)",
                       }}
                     >
-                      الطرف الآخر أرسل إجابته سراً 🔒 — اكتب إجابتك الآن!
+                      {playerList.length === 2
+                        ? "الطرف الآخر أرسل إجابته سراً 🔒 — اكتب إجابتك الآن!"
+                        : `${othersAnsweredCount} لاعبين أرسلوا إجاباتهم سراً 🔒 — اكتب إجابتك الآن!`}
                     </div>
                   )}
 
@@ -335,46 +360,59 @@ export default function MindMeldGame({
                     className="text-xs pt-1"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    بانتظار الطرف الآخر يرسل إجابته لتنكشف معاً...
+                    بانتظار بقية اللاعبين ({answeredCount}/{playerList.length})
+                    لتنكشف الإجابات معاً...
                   </p>
                 </div>
+              )}
+
+              {isHost && answeredCount > 0 && playerList.length > 2 && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleRevealEarly}
+                  className="w-full py-2.5 px-4 rounded-2xl border text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                  style={{
+                    background: "var(--surface-card)",
+                    borderColor: "var(--accent-border)",
+                    color: "var(--accent)",
+                  }}
+                >
+                  <Eye className="w-4 h-4" />
+                  كشف الإجابات الآن
+                </button>
               )}
             </div>
           )}
 
-          {/* Side-by-side Reveal */}
-          {bothRevealed && (
+          {/* Side-by-side Reveal for All Players */}
+          {allRevealed && (
             <div className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="cyber-card-pink rounded-2xl p-4 space-y-2">
-                  <div
-                    className="text-xs font-extrabold"
-                    style={{ color: "var(--p1)" }}
-                  >
-                    إجابة {hostName} (المضيف)
-                  </div>
-                  <p
-                    className="text-lg font-black leading-relaxed break-words"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    «{p1Answer}»
-                  </p>
-                </div>
-
-                <div className="cyber-card rounded-2xl p-4 space-y-2">
-                  <div
-                    className="text-xs font-extrabold"
-                    style={{ color: "var(--p2)" }}
-                  >
-                    إجابة {guestName} (الضيف)
-                  </div>
-                  <p
-                    className="text-lg font-black leading-relaxed break-words"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    «{p2Answer}»
-                  </p>
-                </div>
+                {playerList.map(({ id, doc }) => {
+                  const isP1 = id === "p1";
+                  return (
+                    <div
+                      key={id}
+                      className={`${
+                        isP1 ? "cyber-card-pink" : "cyber-card"
+                      } rounded-2xl p-4 space-y-1.5`}
+                    >
+                      <div
+                        className="text-xs font-extrabold"
+                        style={{ color: isP1 ? "var(--p1)" : "var(--p2)" }}
+                      >
+                        إجابة {doc.name} {isP1 ? "(المضيف)" : ""}
+                      </div>
+                      <p
+                        className="text-lg font-black leading-relaxed break-words"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {doc.lastAnswer ? `«${doc.lastAnswer}»` : "— لم يكتب إجابة —"}
+                      </p>
+                    </div>
+                  );
+                })}
               </div>
 
               {alreadyAwarded && (
@@ -387,7 +425,7 @@ export default function MindMeldGame({
                   }}
                 >
                   <CheckCircle2 className="w-5 h-5" />
-                  تم احتساب نقطة التوافق وإضافة +1 للطرفين في اللوحة! 🔥
+                  تم احتساب نقطة التوافق وإضافة +1 في اللوحة! 🔥
                 </div>
               )}
 
@@ -405,7 +443,7 @@ export default function MindMeldGame({
                       }}
                     >
                       <HeartHandshake className="w-5 h-5" />
-                      احتساب نقطة توافق (+1 للطرفين)
+                      احتساب نقطة توافق (+1 للجميع)
                     </button>
                   )}
 

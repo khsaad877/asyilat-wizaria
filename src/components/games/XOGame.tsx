@@ -2,27 +2,31 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { RotateCcw, Trophy } from "lucide-react";
-import { hostResetCurrentGame, playXOMove } from "@/lib/gameService";
+import {
+  hostResetCurrentGame,
+  playXOMove,
+  type PlayerEntry,
+} from "@/lib/gameService";
 import { resolveRoomMode } from "@/lib/modeData";
 import {
   playNeonClick,
   playWinFanfare,
   triggerHaptic,
 } from "@/lib/soundEffects";
-import type { PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
+import type { PlayerId, RoomDoc } from "@/lib/types";
 
 interface XOGameProps {
   roomCode: string;
   room: RoomDoc;
   myRole: PlayerId;
-  players: { p1: PlayerDoc | null; p2: PlayerDoc | null };
+  playerList: PlayerEntry[];
 }
 
 export default function XOGame({
   roomCode,
   room,
   myRole,
-  players,
+  playerList,
 }: XOGameProps) {
   const [submitting, setSubmitting] = useState(false);
 
@@ -45,8 +49,10 @@ export default function XOGame({
 
   const isHost = myRole === "p1";
   const isMyTurn = room.currentTurn === myRole && xo.winner === null;
-  const hostName = players.p1?.name || room.hostName || "المضيف";
-  const guestName = players.p2?.name || "الضيف";
+  const hostName =
+    playerList.find((p) => p.id === "p1")?.doc.name || room.hostName || "المضيف";
+  const guestName =
+    playerList.find((p) => p.id === "p2")?.doc.name || "الضيف";
 
   const handleCellClick = async (idx: number) => {
     if (!isMyTurn || xo.board[idx] !== null || submitting) return;

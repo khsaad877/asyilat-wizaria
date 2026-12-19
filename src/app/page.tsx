@@ -236,7 +236,7 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* 1. Mode Selector (3 Sections: Couples / Guys / Girls) */}
+        {/* 1. Mode Selector (4 Sections: Couples / Guys / Girls / Kids) */}
         <section aria-label="اختيار القسم" className="space-y-2">
           <div className="flex items-center justify-between px-1">
             <span
@@ -249,11 +249,14 @@ export default function HomePage() {
               className="text-[11px] font-bold"
               style={{ color: "var(--p1)" }}
             >
-              {activeModeMeta.emoji} {activeModeMeta.title}
+              {activeModeMeta.emoji} {activeModeMeta.title} •{" "}
+              {activeModeMeta.maxPlayers > 2
+                ? `حتى ${activeModeMeta.maxPlayers} لاعبين`
+                : "لاعبان"}
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             {MODES_LIST.map((mode) => {
               const isSelected = selectedMode === mode.id;
               return (
@@ -261,10 +264,10 @@ export default function HomePage() {
                   key={mode.id}
                   type="button"
                   onClick={() => handleSelectMode(mode.id)}
-                  className={`relative rounded-2xl p-3 text-center transition-all duration-200 border cursor-pointer flex flex-col items-center gap-1.5 ${
+                  className={`relative rounded-2xl p-3 text-center transition-all duration-200 border cursor-pointer flex flex-col items-center gap-1 ${
                     isSelected
                       ? "scale-[1.02] glow-pink"
-                      : "opacity-80 hover:opacity-100 active:scale-95"
+                      : "opacity-85 hover:opacity-100 active:scale-95"
                   }`}
                   style={{
                     background: isSelected
@@ -284,10 +287,18 @@ export default function HomePage() {
                   )}
                   <span className="text-2xl leading-none">{mode.emoji}</span>
                   <span className="text-xs font-black leading-tight">
-                    {mode.shortTitle}
+                    {mode.title}
                   </span>
                   <span
-                    className="w-8 h-1 rounded-full"
+                    className="text-[10px] font-bold"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {mode.maxPlayers > 2
+                      ? `جماعي (2-${mode.maxPlayers})`
+                      : "ثنائي (2)"}
+                  </span>
+                  <span
+                    className="w-10 h-1 rounded-full mt-0.5"
                     style={{ background: mode.previewGradient }}
                   />
                 </button>
@@ -367,7 +378,9 @@ export default function HomePage() {
                 className="text-xl font-black"
                 style={{ color: "var(--text-primary)" }}
               >
-                افتح جلسة وشارك الرقم مع الطرف الثاني
+                {activeModeMeta.maxPlayers > 2
+                  ? `افتح غرفة جماعية وشارك الرقم مع أصحابك (حتى ${activeModeMeta.maxPlayers})`
+                  : "افتح جلسة وشارك الرقم مع الطرف الثاني"}
               </h2>
               <p
                 className="text-xs leading-relaxed"
@@ -456,7 +469,7 @@ export default function HomePage() {
                 style={{ color: "var(--p2)" }}
               >
                 <KeyRound className="w-3.5 h-3.5" />
-                انضمام فوري برقم الغرفة (الضيف • P2)
+                انضمام فوري برقم الغرفة (ضيف)
               </div>
               <h2
                 className="text-xl font-black"
@@ -593,12 +606,14 @@ export default function HomePage() {
       <footer className="space-y-3 text-center">
         <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-bold">
           {[
-            "XO",
+            "ألغاز وذكاء",
+            "خيارات سريعة",
+            "إنسان حيوان جماد",
+            "ثقافة عامة",
             "مين أكثر؟",
             "وش تختار؟",
             "صراحة أو تحدٍ",
             "ذاكرة سريعة",
-            "تخمين الإجابة",
           ].map((label) => (
             <span
               key={label}
@@ -617,7 +632,7 @@ export default function HomePage() {
           className="text-[11px]"
           style={{ color: "var(--text-muted)" }}
         >
-          3 أقسام × 9 ثيمات • أسئلة متجددة بدون تكرار • شات نصي وصوتي
+          4 أقسام (مع الأطفال) • لعب جماعي ومكالمة فيديو بفلاتر • 10 ألعاب لحظية
         </p>
       </footer>
     </main>

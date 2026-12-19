@@ -10,6 +10,8 @@ export interface ModeMeta {
   emoji: string;
   description: string;
   defaultTheme: ThemeId;
+  maxPlayers: number;
+  allowEmbarrassing: boolean;
   previewGradient: string;
   previewAccent: string;
 }
@@ -30,8 +32,10 @@ export const MODES_LIST: ModeMeta[] = [
     title: "قسم الكابلز",
     shortTitle: "الكابلز",
     emoji: "💘",
-    description: "أسئلة رومانسية، مواقف ثنائية، ذكريات وتفاهم",
+    description: "أسئلة رومانسية ومواقف ثنائية خاصة (لاعبان فقط)",
     defaultTheme: "neon_violet",
+    maxPlayers: 2,
+    allowEmbarrassing: true,
     previewGradient: "linear-gradient(135deg, #E879F9 0%, #38BDF8 100%)",
     previewAccent: "#E879F9",
   },
@@ -40,8 +44,10 @@ export const MODES_LIST: ModeMeta[] = [
     title: "قسم الشباب",
     shortTitle: "الشباب",
     emoji: "⚡",
-    description: "تحديات حماسية، سوالف شباب، كورة وضحك",
+    description: "تحديات حماسية، سوالف شباب وألعاب جماعية (حتى 8 لاعبين)",
     defaultTheme: "arctic_slate",
+    maxPlayers: 8,
+    allowEmbarrassing: true,
     previewGradient: "linear-gradient(135deg, #38BDF8 0%, #818CF8 100%)",
     previewAccent: "#38BDF8",
   },
@@ -50,10 +56,24 @@ export const MODES_LIST: ModeMeta[] = [
     title: "قسم البنات",
     shortTitle: "البنات",
     emoji: "🌸",
-    description: "مواقف لطيفة، صداقة، موضة وسفر ومقالب خفيفة",
+    description: "صداقة، موضة، سفر وألعاب جماعية لطيفة (حتى 8 لاعبات)",
     defaultTheme: "mint_blossom",
+    maxPlayers: 8,
+    allowEmbarrassing: true,
     previewGradient: "linear-gradient(135deg, #0D9488 0%, #DB2777 100%)",
     previewAccent: "#0D9488",
+  },
+  {
+    id: "kids",
+    title: "قسم الأطفال",
+    shortTitle: "الأطفال",
+    emoji: "🧸",
+    description: "أسئلة مرحة وآمنة، ألغاز وتحديات ذكية (حتى 8 لاعبين)",
+    defaultTheme: "sunny_playground",
+    maxPlayers: 8,
+    allowEmbarrassing: false,
+    previewGradient: "linear-gradient(135deg, #0284C7 0%, #F97316 100%)",
+    previewAccent: "#0284C7",
   },
 ];
 
@@ -145,6 +165,35 @@ export const THEMES_BY_MODE: Record<RoomMode, ThemeMeta[]> = {
       themeColor: "#FFF8F3",
     },
   ],
+  kids: [
+    {
+      id: "sunny_playground",
+      mode: "kids",
+      nameAr: "سماء مشمسة",
+      nameEn: "Sunny Sky",
+      isLight: true,
+      swatches: ["#F0F9FF", "#0284C7", "#F97316"],
+      themeColor: "#F0F9FF",
+    },
+    {
+      id: "candy_clouds",
+      mode: "kids",
+      nameAr: "غيمات مرحة",
+      nameEn: "Candy Clouds",
+      isLight: true,
+      swatches: ["#FFFDF2", "#E11D48", "#0EA5E9"],
+      themeColor: "#FFFDF2",
+    },
+    {
+      id: "rainbow_sprout",
+      mode: "kids",
+      nameAr: "حديقة الألوان",
+      nameEn: "Rainbow Sprout",
+      isLight: true,
+      swatches: ["#F4FDF4", "#16A34A", "#EA580C"],
+      themeColor: "#F4FDF4",
+    },
+  ],
 };
 
 export const ALL_THEMES: Record<ThemeId, ThemeMeta> = Object.values(
@@ -163,11 +212,14 @@ export function getModeMeta(mode: RoomMode): ModeMeta {
   return MODES_LIST.find((m) => m.id === mode) ?? MODES_LIST[0];
 }
 
+export function getMaxPlayersForMode(mode: RoomMode): number {
+  return getModeMeta(mode).maxPlayers;
+}
+
 export function getDefaultThemeForMode(mode: RoomMode): ThemeId {
   return getModeMeta(mode).defaultTheme;
 }
 
-// Bumped to v2 so new default primary themes apply immediately even for returning browsers
 const THEME_STORAGE_PREFIX = "wizaria_theme_v2_";
 const THEME_EVENT_NAME = "wizaria-theme-changed";
 

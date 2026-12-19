@@ -6,20 +6,50 @@ export interface GameMeta {
   subtitle: string;
   badge: string;
   accent: "pink" | "cyan" | "yellow";
+  duoOnly?: boolean;
 }
 
 export const GAMES_CATALOG: GameMeta[] = [
   {
     id: "xo",
     title: "لعبة XO نيون",
-    subtitle: "تحدي سريع 3×3 لحظي — المضيف X والضيف O",
-    badge: "تنافسي",
+    subtitle: "تحدي سريع 3×3 لحظي لشخصين — المضيف X والضيف O",
+    badge: "ثنائي",
     accent: "pink",
+    duoOnly: true,
+  },
+  {
+    id: "riddles",
+    title: "ألغاز وذكاء",
+    subtitle: "لغز ذكي مع مؤقت وخيارات — الأسرع بالإجابة الصحيحة يحصد النقطة",
+    badge: "جديد • ذكاء",
+    accent: "yellow",
+  },
+  {
+    id: "quick_trivia",
+    title: "خيارات سريعة",
+    subtitle: "أسئلة 4 خيارات متزامنة للجميع مع مؤقت وتصحيح فوري",
+    badge: "جديد • سرعة",
+    accent: "cyan",
+  },
+  {
+    id: "bus_complete",
+    title: "إنسان حيوان جماد",
+    subtitle: "حرف عربي عشوائي و5 خانات وزر «أوقف! ستوب» وتقييم جماعي",
+    badge: "جديد • جماعي",
+    accent: "pink",
+  },
+  {
+    id: "general_culture",
+    title: "ثقافة عامة",
+    subtitle: "جغرافيا وعلوم وتاريخ ورياضة وفن بنظام خيارات بدون تكرار",
+    badge: "جديد • معرفة",
+    accent: "yellow",
   },
   {
     id: "who_is_more",
     title: "مين أكثر؟",
-    subtitle: "تصويت سري يُكشف معاً ويحسب درجة التوافق",
+    subtitle: "تصويت سري يُكشف معاً للجميع ويحسب درجة التوافق",
     badge: "توافق",
     accent: "cyan",
   },
@@ -33,21 +63,21 @@ export const GAMES_CATALOG: GameMeta[] = [
   {
     id: "truth_dare",
     title: "صراحة أو تحدٍ خفيف",
-    subtitle: "بطاقات خفيفة قابلة للسحب مع تخطّين لكل طرف",
+    subtitle: "بطاقات قابلة للسحب بالدور مع تخطّين لكل لاعب",
     badge: "بطاقات",
     accent: "pink",
   },
   {
     id: "memory",
     title: "ذاكرة سريعة",
-    subtitle: "شبكة 4×4 برموز نيون متطابقة وتنافس لحظي",
+    subtitle: "شبكة 4×4 برموز متطابقة وتناوب لحظي بين اللاعبين",
     badge: "ذكاء",
     accent: "cyan",
   },
   {
     id: "mind_meld",
     title: "تخمين الإجابة",
-    subtitle: "سؤال مفتوح يكتب فيه الطرفان ثم تنكشف الإجابتان",
+    subtitle: "سؤال مفتوح يكتب فيه الجميع ثم تنكشف الإجابات معاً",
     badge: "تخاطر",
     accent: "yellow",
   },

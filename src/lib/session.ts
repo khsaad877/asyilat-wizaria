@@ -35,7 +35,8 @@ export function loadRoomSession(roomCode: string): StoredSession | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<StoredSession>;
     if (
-      (parsed.role === "p1" || parsed.role === "p2") &&
+      typeof parsed.role === "string" &&
+      /^p[1-8]$/.test(parsed.role) &&
       typeof parsed.name === "string" &&
       parsed.name.trim().length > 0
     ) {

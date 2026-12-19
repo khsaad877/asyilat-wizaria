@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
+  Eye,
   EyeOff,
   Flame,
   Lock,
@@ -18,7 +19,9 @@ import {
   addCustomWouldYouRather,
   hostNextSecretVoteRound,
   hostResetQuestionBucket,
+  hostRevealRoundEarly,
   submitSecretVote,
+  type PlayerEntry,
 } from "@/lib/gameService";
 import {
   findWyrById,
@@ -36,13 +39,13 @@ import {
   getQuestionBucketKey,
   markLocalQuestionUsed,
 } from "@/lib/usedQuestions";
-import type { PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
+import type { PlayerId, RoomDoc } from "@/lib/types";
 
 interface WouldYouRatherGameProps {
   roomCode: string;
   room: RoomDoc;
   myRole: PlayerId;
-  players: { p1: PlayerDoc | null; p2: PlayerDoc | null };
+  playerList: PlayerEntry[];
   togglingEmbarrassing: boolean;
   onToggleEmbarrassing: (next: boolean) => void;
 }
@@ -51,7 +54,7 @@ export default function WouldYouRatherGame({
   roomCode,
   room,
   myRole,
-  players,
+  playerList,
   togglingEmbarrassing,
   onToggleEmbarrassing,
 }: WouldYouRatherGameProps) {
@@ -64,7 +67,8 @@ export default function WouldYouRatherGame({
   const [customToast, setCustomToast] = useState<string | null>(null);
 
   const roomMode = resolveRoomMode(room.roomMode);
-  const embarrassingMode = Boolean(room.embarrassingMode);
+  const embarrassingMode =
+    roomMode === "kids" ? false : Boolean(room.embarrassingMode);
   const bucketKey = getQuestionBucketKey(
     roomMode,
     embarrassingMode,
@@ -103,21 +107,39 @@ export default function WouldYouRatherGame({
   const remainingCount = Math.max(0, totalDeckSize - usedInRoomCount);
 
   const isHost = myRole === "p1";
-  const hostName = players.p1?.name || room.hostName || "المضيف";
-  const guestName = players.p2?.name || "الضيف";
-  const myName = myRole === "p1" ? hostName : guestName;
+  const myEntry = playerList.find((p) => p.id === myRole);
+  const myName = myEntry?.doc.name || (isHost ? room.hostName : "لاعب");
+  const myAnswer = myEntry?.doc.lastAnswer ?? null;
 
-  const p1Answer = players.p1?.lastAnswer ?? null;
-  const p2Answer = players.p2?.lastAnswer ?? null;
-  const myAnswer = myRole === "p1" ? p1Answer : p2Answer;
-  const otherAnswered = myRole === "p1" ? p2Answer !== null : p1Answer !== null;
+  const answeredPlayers = playerList.filter(
+    (p) => p.doc.lastAnswer !== null && p.doc.lastAnswer !== undefined
+  );
+  const answeredCount = answeredPlayers.length;
+  const othersAnsweredCount = answeredPlayers.filter(
+    (p) => p.id !== myRole
+  ).length;
 
-  const bothRevealed = p1Answer !== null && p2Answer !== null;
-  const isMatched = bothRevealed && p1Answer === p2Answer;
+  const allRevealed =
+    Boolean(state?.revealedEarly) ||
+    (playerList.length >= 2 && answeredCount >= playerList.length);
 
-  const prevRevealedRef = useRef<boolean>(bothRevealed);
+  const isMatched = (() => {
+    if (!allRevealed || answeredPlayers.length < 2) return false;
+    const countA = answeredPlayers.filter(
+      (p) => p.doc.lastAnswer === "A"
+    ).length;
+    const countB = answeredPlayers.filter(
+      (p) => p.doc.lastAnswer === "B"
+    ).length;
+    const maxCount = Math.max(countA, countB);
+    return answeredPlayers.length === 2
+      ? maxCount === 2
+      : maxCount > answeredPlayers.length / 2;
+  })();
+
+  const prevRevealedRef = useRef<boolean>(allRevealed);
   useEffect(() => {
-    if (!prevRevealedRef.current && bothRevealed) {
+    if (!prevRevealedRef.current && allRevealed) {
       if (isMatched) {
         playWinFanfare();
         triggerHaptic("win");
@@ -126,8 +148,8 @@ export default function WouldYouRatherGame({
         triggerHaptic("tap");
       }
     }
-    prevRevealedRef.current = bothRevealed;
-  }, [bothRevealed, isMatched]);
+    prevRevealedRef.current = allRevealed;
+  }, [allRevealed, isMatched]);
 
   const handleChoose = async (option: "A" | "B") => {
     if (myAnswer !== null || submitting || isExhausted) return;
@@ -136,6 +158,17 @@ export default function WouldYouRatherGame({
     setSubmitting(true);
     try {
       await submitSecretVote(roomCode, "would_you_rather", myRole, option);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRevealEarly = async () => {
+    if (!isHost || allRevealed || submitting) return;
+    playNeonClick();
+    setSubmitting(true);
+    try {
+      await hostRevealRoundEarly(roomCode, "would_you_rather");
     } finally {
       setSubmitting(false);
     }
@@ -194,6 +227,7 @@ export default function WouldYouRatherGame({
   return (
     <div className="space-y-4">
       <EmbarrassingModeBar
+        roomMode={roomMode}
         enabled={embarrassingMode}
         isHost={isHost}
         busy={togglingEmbarrassing}
@@ -268,7 +302,7 @@ export default function WouldYouRatherGame({
               </div>
             )}
 
-            {!bothRevealed && (
+            {!allRevealed && (
               <p
                 className="flex items-center justify-center gap-1.5 text-xs"
                 style={{ color: "var(--text-muted)" }}
@@ -277,12 +311,12 @@ export default function WouldYouRatherGame({
                   className="w-3.5 h-3.5"
                   style={{ color: "var(--p2)" }}
                 />
-                اختيارك سري ولن يظهر للطرف الآخر إلا بعد اختياركما معاً
+                التصويت سري — اختار {answeredCount} من {playerList.length} لاعبين
               </p>
             )}
           </div>
 
-          {!bothRevealed && myAnswer === null && otherAnswered && (
+          {!allRevealed && myAnswer === null && othersAnsweredCount > 0 && (
             <div
               className="text-center text-xs font-extrabold border rounded-xl py-2 px-3 animate-pulse"
               style={{
@@ -291,7 +325,9 @@ export default function WouldYouRatherGame({
                 color: "var(--accent)",
               }}
             >
-              الطرف الآخر اختار سراً 🔒 — اختر بطاقتك الآن!
+              {playerList.length === 2
+                ? "الطرف الآخر اختار سراً 🔒 — اختر بطاقتك الآن!"
+                : `${othersAnsweredCount} لاعبين اختاروا سراً 🔒 — اختر بطاقتك الآن!`}
             </div>
           )}
 
@@ -320,8 +356,9 @@ export default function WouldYouRatherGame({
               ] as const
             ).map((opt) => {
               const isMySelected = myAnswer === opt.key;
-              const p1PickedThis = bothRevealed && p1Answer === opt.key;
-              const p2PickedThis = bothRevealed && p2Answer === opt.key;
+              const voters = allRevealed
+                ? playerList.filter((p) => p.doc.lastAnswer === opt.key)
+                : [];
               const clickable = myAnswer === null && !submitting;
 
               return (
@@ -331,7 +368,7 @@ export default function WouldYouRatherGame({
                   disabled={!clickable}
                   onClick={() => handleChoose(opt.key)}
                   style={
-                    isMySelected && !bothRevealed
+                    isMySelected && !allRevealed
                       ? {
                           boxShadow:
                             "0 0 0 2px var(--accent), 0 0 20px var(--accent-glow)",
@@ -358,7 +395,7 @@ export default function WouldYouRatherGame({
                       {opt.label}
                     </span>
 
-                    {isMySelected && !bothRevealed && (
+                    {isMySelected && !allRevealed && (
                       <span
                         className="inline-flex items-center gap-1 text-[11px] font-extrabold"
                         style={{ color: "var(--accent)" }}
@@ -376,35 +413,31 @@ export default function WouldYouRatherGame({
                     {opt.text}
                   </p>
 
-                  {bothRevealed && (p1PickedThis || p2PickedThis) && (
+                  {allRevealed && voters.length > 0 && (
                     <div
                       className="mt-3 pt-3 border-t flex flex-wrap gap-2"
                       style={{ borderColor: "var(--border-subtle)" }}
                     >
-                      {p1PickedThis && (
-                        <span
-                          className="px-3 py-1 rounded-full text-xs font-extrabold border"
-                          style={{
-                            background: "var(--p1-soft)",
-                            borderColor: "var(--p1-border)",
-                            color: "var(--p1)",
-                          }}
-                        >
-                          ✓ {hostName}
-                        </span>
-                      )}
-                      {p2PickedThis && (
-                        <span
-                          className="px-3 py-1 rounded-full text-xs font-extrabold border"
-                          style={{
-                            background: "var(--p2-soft)",
-                            borderColor: "var(--p2-border)",
-                            color: "var(--p2)",
-                          }}
-                        >
-                          ✓ {guestName}
-                        </span>
-                      )}
+                      {voters.map((v) => {
+                        const isP1 = v.id === "p1";
+                        return (
+                          <span
+                            key={v.id}
+                            className="px-3 py-1 rounded-full text-xs font-extrabold border"
+                            style={{
+                              background: isP1
+                                ? "var(--p1-soft)"
+                                : "var(--p2-soft)",
+                              borderColor: isP1
+                                ? "var(--p1-border)"
+                                : "var(--p2-border)",
+                              color: isP1 ? "var(--p1)" : "var(--p2)",
+                            }}
+                          >
+                            ✓ {v.doc.name}
+                          </span>
+                        );
+                      })}
                     </div>
                   )}
                 </button>
@@ -412,16 +445,34 @@ export default function WouldYouRatherGame({
             })}
           </div>
 
-          {myAnswer !== null && !bothRevealed && (
+          {myAnswer !== null && !allRevealed && (
             <div
               className="cyber-card-yellow rounded-2xl p-3.5 text-center text-xs font-bold"
               style={{ color: "var(--accent)" }}
             >
-              🔒 تم تسجيل اختيارك سراً — بانتظار اختيار الطرف الآخر...
+              🔒 تم تسجيل اختيارك سراً — بانتظار بقية اللاعبين ({answeredCount}/
+              {playerList.length})...
             </div>
           )}
 
-          {bothRevealed && (
+          {!allRevealed && isHost && answeredCount > 0 && playerList.length > 2 && (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={handleRevealEarly}
+              className="w-full py-2.5 px-4 rounded-2xl border text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+              style={{
+                background: "var(--surface-card)",
+                borderColor: "var(--accent-border)",
+                color: "var(--accent)",
+              }}
+            >
+              <Eye className="w-4 h-4" />
+              كشف الاختيارات الآن
+            </button>
+          )}
+
+          {allRevealed && (
             <div className="space-y-3">
               <div
                 className={`rounded-2xl p-4 text-center border font-black ${
@@ -444,7 +495,7 @@ export default function WouldYouRatherGame({
                 {isMatched ? (
                   <span className="inline-flex items-center gap-2 text-base">
                     <Flame className="w-5 h-5" />
-                    نفس الاختيار! توافق رهيب (+1 توافق) ⚡
+                    توافق رهيب! اتفقت الأغلبية (+1 توافق) ⚡
                   </span>
                 ) : (
                   <span className="text-sm">كل واحد له ذوق مختلف هالمرة! 😉</span>
