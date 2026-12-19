@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
-import { useRouter } from "next/navigation";
+import React, { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
   ArrowLeft,
   KeyRound,
+  Link2,
   Shield,
   Sparkles,
   UserRound,
@@ -19,8 +20,28 @@ import {
   normalizeRoomCode,
 } from "@/lib/gameService";
 import { loadRoomSession, saveRoomSession } from "@/lib/session";
+import { playNeonClick, triggerHaptic } from "@/lib/soundEffects";
 
 type ActiveTab = "host" | "guest";
+
+function RoomQueryReader({
+  onRoomParam,
+}: {
+  onRoomParam: (code: string) => void;
+}) {
+  const searchParams = useSearchParams();
+
+  useEffect(() => {
+    const raw = searchParams.get("room");
+    if (!raw) return;
+    const clean = normalizeRoomCode(raw);
+    if (clean.length === 4) {
+      onRoomParam(clean);
+    }
+  }, [searchParams, onRoomParam]);
+
+  return null;
+}
 
 export default function HomePage() {
   const router = useRouter();
@@ -29,15 +50,25 @@ export default function HomePage() {
   const [hostName, setHostName] = useState("");
   const [guestName, setGuestName] = useState("");
   const [guestCode, setGuestCode] = useState("");
+  const [autoFilledFromLink, setAutoFilledFromLink] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const firebaseReady = isFirebaseConfigured();
 
+  const handleRoomParam = React.useCallback((code: string) => {
+    setGuestCode(code);
+    setActiveTab("guest");
+    setAutoFilledFromLink(true);
+    setErrorMsg(null);
+  }, []);
+
   const handleCreateRoom = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    playNeonClick();
+    triggerHaptic("tap");
 
     if (!firebaseReady) {
       setErrorMsg(
@@ -68,6 +99,8 @@ export default function HomePage() {
   const handleJoinRoom = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    playNeonClick();
+    triggerHaptic("tap");
 
     if (!firebaseReady) {
       setErrorMsg(
@@ -105,6 +138,11 @@ export default function HomePage() {
 
   return (
     <main className="flex-1 w-full max-w-md mx-auto px-4 py-8 sm:py-12 flex flex-col justify-between gap-8">
+      {/* Reads ?room=CODE safely inside Suspense for Next.js 16 */}
+      <Suspense fallback={null}>
+        <RoomQueryReader onRoomParam={handleRoomParam} />
+      </Suspense>
+
       <div className="space-y-7">
         {/* Cyberpunk Hero Logo */}
         <CyberLogo size="lg" showSubtitle />
@@ -136,6 +174,7 @@ export default function HomePage() {
           <button
             type="button"
             onClick={() => {
+              playNeonClick();
               setActiveTab("host");
               setErrorMsg(null);
             }}
@@ -152,6 +191,7 @@ export default function HomePage() {
           <button
             type="button"
             onClick={() => {
+              playNeonClick();
               setActiveTab("guest");
               setErrorMsg(null);
             }}
@@ -254,6 +294,13 @@ export default function HomePage() {
               </p>
             </div>
 
+            {autoFilledFromLink && (
+              <div className="rounded-xl px-3 py-2 bg-[#FCEE0A]/12 border border-[#FCEE0A]/45 text-[#FCEE0A] text-xs font-extrabold flex items-center justify-center gap-1.5">
+                <Link2 className="w-3.5 h-3.5" />
+                تم تعبئة كود الغرفة تلقائياً من الرابط! اكتب اسمك وادخل ⚡
+              </div>
+            )}
+
             <div className="space-y-3.5">
               <div className="space-y-1.5">
                 <label
@@ -269,9 +316,10 @@ export default function HomePage() {
                   dir="ltr"
                   maxLength={4}
                   value={guestCode}
-                  onChange={(e) =>
-                    setGuestCode(normalizeRoomCode(e.target.value))
-                  }
+                  onChange={(e) => {
+                    setGuestCode(normalizeRoomCode(e.target.value));
+                    setAutoFilledFromLink(false);
+                  }}
                   placeholder="0000"
                   className="w-full py-3.5 px-4 rounded-2xl bg-[#06060E]/90 border border-[#FCEE0A]/45 text-center text-3xl font-black tracking-[0.35em] text-[#FCEE0A] placeholder-[#98A2C3]/30 tabular-nums focus:outline-none focus:border-[#FCEE0A] focus:shadow-[0_0_16px_rgba(252,238,10,0.3)] transition"
                 />
@@ -291,6 +339,7 @@ export default function HomePage() {
                     type="text"
                     maxLength={24}
                     autoComplete="name"
+                    autoFocus={autoFilledFromLink}
                     value={guestName}
                     onChange={(e) => setGuestName(e.target.value)}
                     placeholder="اكتب اسمك هنا"

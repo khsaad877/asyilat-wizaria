@@ -8,6 +8,12 @@ import {
   hostResetCurrentGame,
   resolveMemoryMismatch,
 } from "@/lib/gameService";
+import {
+  playNeonClick,
+  playTurnChime,
+  playWinFanfare,
+  triggerHaptic,
+} from "@/lib/soundEffects";
 import type { PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
 
 interface MemoryGameProps {
@@ -38,13 +44,30 @@ export default function MemoryGame({
     lastMatchBy: null,
   };
 
+  const prevWinnerRef = useRef<typeof meta.winner>(meta.winner);
+  const prevTotalMatchesRef = useRef<number>(
+    meta.memoryScores.p1 + meta.memoryScores.p2
+  );
+
+  useEffect(() => {
+    const totalMatches = meta.memoryScores.p1 + meta.memoryScores.p2;
+    if (prevWinnerRef.current === null && meta.winner !== null) {
+      playWinFanfare();
+      triggerHaptic("win");
+    } else if (totalMatches > prevTotalMatchesRef.current) {
+      playTurnChime();
+      triggerHaptic("tap");
+    }
+    prevWinnerRef.current = meta.winner;
+    prevTotalMatchesRef.current = totalMatches;
+  }, [meta.winner, meta.memoryScores.p1, meta.memoryScores.p2]);
+
   const isHost = myRole === "p1";
   const isMyTurn =
     room.currentTurn === myRole && !meta.isLocked && meta.winner === null;
   const hostName = players.p1?.name || room.hostName || "المضيف";
   const guestName = players.p2?.name || "الضيف";
 
-  // Clean up any local timer on unmount
   useEffect(() => {
     return () => {
       if (mismatchTimerRef.current !== null) {
@@ -53,8 +76,7 @@ export default function MemoryGame({
     };
   }, []);
 
-  // Safety fallback on Host: if a player flipped a mismatch and refreshed before the ~1.1s unlock ran,
-  // Host cleanly unlocks the mismatched pair after 1.6s so the board can never get stuck.
+  // Safety fallback on Host so mismatched cards never stay stuck if a player refreshes mid-delay
   useEffect(() => {
     if (!isHost || !meta.isLocked || meta.flippedIndices.length !== 2) return;
     const [i1, i2] = meta.flippedIndices;
@@ -72,11 +94,12 @@ export default function MemoryGame({
     const card = cards[cardIndex];
     if (!card || card.isFlipped || card.isMatched) return;
 
+    playNeonClick();
+    triggerHaptic("tap");
     setSubmitting(true);
     try {
       const result = await flipMemoryCard(roomCode, myRole, cardIndex);
       if (result.outcome === "mismatch") {
-        // Keep mismatched cards visible ~1.1 seconds so both phones clearly see them
         if (mismatchTimerRef.current !== null) {
           window.clearTimeout(mismatchTimerRef.current);
         }
@@ -91,6 +114,8 @@ export default function MemoryGame({
 
   const handleRestart = async () => {
     if (!isHost || submitting) return;
+    playNeonClick();
+    triggerHaptic("tap");
     setSubmitting(true);
     try {
       await hostResetCurrentGame(roomCode, "memory", room.gameState);

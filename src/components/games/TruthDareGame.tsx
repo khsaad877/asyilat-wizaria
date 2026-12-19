@@ -1,12 +1,26 @@
 "use client";
 
 import React, { useRef, useState } from "react";
-import { Check, Flame, MessageSquareHeart, SkipForward, Sparkles } from "lucide-react";
 import {
+  Check,
+  Flame,
+  MessageSquareHeart,
+  PlusCircle,
+  SkipForward,
+  Sparkles,
+  X,
+} from "lucide-react";
+import {
+  addCustomTruthOrDare,
   completeTruthOrDareCard,
   drawTruthOrDareCard,
   skipTruthOrDareCard,
 } from "@/lib/gameService";
+import {
+  playNeonClick,
+  playWinFanfare,
+  triggerHaptic,
+} from "@/lib/soundEffects";
 import type { PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
 
 interface TruthDareGameProps {
@@ -26,15 +40,25 @@ export default function TruthDareGame({
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const touchStartX = useRef<number | null>(null);
 
+  // Feature 6: Custom Truth/Dare creator state
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [customType, setCustomType] = useState<"truth" | "dare">("truth");
+  const [customText, setCustomText] = useState("");
+  const [addingCustom, setAddingCustom] = useState(false);
+  const [customToast, setCustomToast] = useState<string | null>(null);
+
   const td = room.gameState.truth_dare ?? {
     selectedType: null,
     cardId: null,
     cardText: null,
+    cardAuthorName: null,
     usedTruthIds: [],
     usedDareIds: [],
     cardStatus: "picking" as const,
     lastActionNote: null,
   };
+
+  const customCards = room.gameState.customTruthDare ?? [];
 
   // Persisted inside Firestore at gameState.skipsLeft so refresh NEVER resets it
   const skipsLeft = room.gameState.skipsLeft ?? { p1: 2, p2: 2 };
@@ -43,10 +67,13 @@ export default function TruthDareGame({
   const isMyTurn = room.currentTurn === myRole;
   const hostName = players.p1?.name || room.hostName || "المضيف";
   const guestName = players.p2?.name || "الضيف";
+  const myName = myRole === "p1" ? hostName : guestName;
   const activePlayerName = room.currentTurn === "p1" ? hostName : guestName;
 
   const handleDraw = async (type: "truth" | "dare") => {
     if (!isMyTurn || submitting) return;
+    playNeonClick();
+    triggerHaptic("tap");
     setSubmitting(true);
     try {
       await drawTruthOrDareCard(roomCode, myRole, type);
@@ -57,6 +84,8 @@ export default function TruthDareGame({
 
   const handleComplete = async () => {
     if (!isMyTurn || td.cardStatus !== "revealed" || submitting) return;
+    playWinFanfare();
+    triggerHaptic("win");
     setSubmitting(true);
     try {
       await completeTruthOrDareCard(roomCode, myRole);
@@ -74,11 +103,40 @@ export default function TruthDareGame({
     ) {
       return;
     }
+    playNeonClick();
+    triggerHaptic("tap");
     setSubmitting(true);
     try {
       await skipTruthOrDareCard(roomCode, myRole);
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleAddCustom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customText.trim() || addingCustom) return;
+    playNeonClick();
+    triggerHaptic("tap");
+    setAddingCustom(true);
+    try {
+      await addCustomTruthOrDare(
+        roomCode,
+        myRole,
+        myName,
+        customType,
+        customText
+      );
+      setCustomText("");
+      setShowAddForm(false);
+      setCustomToast(
+        customType === "truth"
+          ? "✓ تمت إضافة سؤال الصراحة الخاص للغرفة!"
+          : "✓ تمت إضافة التحدي الخاص للغرفة!"
+      );
+      window.setTimeout(() => setCustomToast(null), 2800);
+    } finally {
+      setAddingCustom(false);
     }
   };
 
@@ -213,22 +271,28 @@ export default function TruthDareGame({
               transform: `translateX(${dragOffsetX}px) rotate(${dragOffsetX * 0.04}deg)`,
             }}
             className={`rounded-3xl p-6 min-h-[210px] flex flex-col items-center justify-center text-center space-y-4 transition-transform duration-150 select-none ${
-              td.selectedType === "dare"
-                ? "cyber-card-pink"
-                : "cyber-card"
+              td.selectedType === "dare" ? "cyber-card-pink" : "cyber-card"
             }`}
           >
-            <span
-              className={`px-3.5 py-1 rounded-full text-xs font-extrabold border ${
-                td.selectedType === "dare"
-                  ? "bg-[#FF007F]/20 border-[#FF007F]/60 text-[#FF007F]"
-                  : "bg-[#00F0FF]/20 border-[#00F0FF]/60 text-[#00F0FF]"
-              }`}
-            >
-              {td.selectedType === "dare"
-                ? `🔥 بطاقة تحدٍ لـ ${activePlayerName}`
-                : `💬 بطاقة صراحة لـ ${activePlayerName}`}
-            </span>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <span
+                className={`px-3.5 py-1 rounded-full text-xs font-extrabold border ${
+                  td.selectedType === "dare"
+                    ? "bg-[#FF007F]/20 border-[#FF007F]/60 text-[#FF007F]"
+                    : "bg-[#00F0FF]/20 border-[#00F0FF]/60 text-[#00F0FF]"
+                }`}
+              >
+                {td.selectedType === "dare"
+                  ? `🔥 بطاقة تحدٍ لـ ${activePlayerName}`
+                  : `💬 بطاقة صراحة لـ ${activePlayerName}`}
+              </span>
+
+              {td.cardAuthorName && (
+                <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-[#FCEE0A]/15 border border-[#FCEE0A]/50 text-[#FCEE0A]">
+                  ✨ خاصة من {td.cardAuthorName}
+                </span>
+              )}
+            </div>
 
             <p className="text-xl sm:text-2xl font-black text-white leading-relaxed">
               {td.cardText}
@@ -277,6 +341,106 @@ export default function TruthDareGame({
           )}
         </div>
       )}
+
+      {/* Feature 6: Add Custom Truth or Dare Card */}
+      <div className="pt-1 space-y-2.5">
+        {customToast && (
+          <div className="rounded-xl py-2 px-3 bg-[#00F0FF]/15 border border-[#00F0FF]/50 text-[#00F0FF] text-xs font-extrabold text-center flex items-center justify-center gap-1.5">
+            <Check className="w-4 h-4" />
+            {customToast}
+          </div>
+        )}
+
+        {!showAddForm ? (
+          <button
+            type="button"
+            onClick={() => {
+              playNeonClick();
+              setShowAddForm(true);
+            }}
+            className="w-full py-2.5 px-4 rounded-2xl bg-[#0E0E1F]/80 border border-dashed border-[#FF007F]/45 text-[#FF007F] text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-[#FF007F]/10 active:scale-[0.98] transition cursor-pointer"
+          >
+            <PlusCircle className="w-4 h-4" />
+            أضف صراحة أو تحدٍ خاص للغرفة
+            {customCards.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-md bg-[#FF007F]/20 text-[10px] tabular-nums">
+                +{customCards.length}
+              </span>
+            )}
+          </button>
+        ) : (
+          <form
+            onSubmit={handleAddCustom}
+            className="cyber-card-pink rounded-2xl p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-black text-[#FF007F]">
+                ✨ أضف بطاقتك الخاصة (تندمج تلقائياً مع السحب)
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowAddForm(false)}
+                className="p-1 rounded-lg text-[#98A2C3] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  playNeonClick();
+                  setCustomType("truth");
+                }}
+                className={`py-2 rounded-xl text-xs font-black border transition cursor-pointer ${
+                  customType === "truth"
+                    ? "bg-[#00F0FF]/20 border-[#00F0FF] text-[#00F0FF]"
+                    : "bg-[#06060E]/80 border-white/15 text-[#98A2C3]"
+                }`}
+              >
+                💬 صراحة
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playNeonClick();
+                  setCustomType("dare");
+                }}
+                className={`py-2 rounded-xl text-xs font-black border transition cursor-pointer ${
+                  customType === "dare"
+                    ? "bg-[#FF007F]/20 border-[#FF007F] text-[#FF007F]"
+                    : "bg-[#06060E]/80 border-white/15 text-[#98A2C3]"
+                }`}
+              >
+                🔥 تحدّي
+              </button>
+            </div>
+
+            <textarea
+              rows={2}
+              maxLength={140}
+              value={customText}
+              onChange={(e) => setCustomText(e.target.value)}
+              placeholder={
+                customType === "truth"
+                  ? "اكتب سؤال الصراحة الخاص..."
+                  : "اكتب التحدي الخفيف الخاص..."
+              }
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#06060E]/90 border border-white/20 text-white placeholder-[#98A2C3]/60 text-sm font-bold resize-none focus:outline-none focus:border-[#00F0FF]"
+            />
+
+            <button
+              type="submit"
+              disabled={!customText.trim() || addingCustom}
+              className="w-full py-2.5 px-4 rounded-xl bg-[#00F0FF] text-[#06060E] font-black text-sm hover:brightness-110 disabled:opacity-45 active:scale-[0.98] transition cursor-pointer"
+            >
+              {addingCustom ? "جاري الحفظ..." : "حفظ البطاقة في الغرفة"}
+            </button>
+          </form>
+        )}
+      </div>
     </div>
   );
 }

@@ -52,10 +52,43 @@ export interface TruthDareGameState {
   selectedType: "truth" | "dare" | null;
   cardId: string | null;
   cardText: string | null;
+  cardAuthorName?: string | null;
   usedTruthIds: string[];
   usedDareIds: string[];
   cardStatus: "picking" | "revealed";
   lastActionNote: string | null;
+}
+
+export interface CustomTruthDareItem {
+  id: string;
+  type: "truth" | "dare";
+  text: string;
+  addedBy: PlayerId;
+  addedByName: string;
+}
+
+export interface CustomWyrItem {
+  id: string;
+  optionA: string;
+  optionB: string;
+  addedBy: PlayerId;
+  addedByName: string;
+}
+
+export interface RoundTimerState {
+  enabled: boolean;
+  durationSec: 15 | 30;
+  isRunning: boolean;
+  startedAtMs: number | null;
+  remainingSec: number;
+}
+
+export interface QuickReactionDoc {
+  id: string;
+  emoji: string;
+  senderRole: PlayerId;
+  senderName: string;
+  clientTs: number;
 }
 
 export interface MemoryCard {
@@ -91,6 +124,11 @@ export interface RoomGameState {
     p1: number;
     p2: number;
   };
+  // Optional synced round timer for Who Is More & Mind Meld
+  timer?: RoundTimerState;
+  // Room-scoped custom Truth/Dare cards & Would You Rather questions
+  customTruthDare?: CustomTruthDareItem[];
+  customWouldYouRather?: CustomWyrItem[];
   // Stored directly at gameState.cards (shuffled once on the Host) for Memory Match
   cards?: MemoryCard[];
   memoryMeta?: MemoryMetaState;

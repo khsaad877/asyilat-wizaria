@@ -1,9 +1,22 @@
 "use client";
 
-import React, { useState } from "react";
-import { ArrowLeft, CheckCircle2, EyeOff, Flame, Lock, Sparkles } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  EyeOff,
+  Flame,
+  Lock,
+  Sparkles,
+} from "lucide-react";
+import RoundTimer from "@/components/RoundTimer";
 import { WHO_IS_MORE_QUESTIONS } from "@/lib/couplesData";
 import { hostNextSecretVoteRound, submitSecretVote } from "@/lib/gameService";
+import {
+  playNeonClick,
+  playWinFanfare,
+  triggerHaptic,
+} from "@/lib/soundEffects";
 import type { PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
 
 interface WhoIsMoreGameProps {
@@ -40,11 +53,27 @@ export default function WhoIsMoreGame({
   const bothRevealed = p1Answer !== null && p2Answer !== null;
   const isMatched = bothRevealed && p1Answer === p2Answer;
 
+  const prevRevealedRef = useRef<boolean>(bothRevealed);
+  useEffect(() => {
+    if (!prevRevealedRef.current && bothRevealed) {
+      if (isMatched) {
+        playWinFanfare();
+        triggerHaptic("win");
+      } else {
+        playNeonClick();
+        triggerHaptic("tap");
+      }
+    }
+    prevRevealedRef.current = bothRevealed;
+  }, [bothRevealed, isMatched]);
+
   const formatChoiceLabel = (choice: string) =>
     choice === "p1" ? hostName : guestName;
 
   const handleVote = async (choice: PlayerId) => {
     if (myAnswer !== null || submitting) return;
+    playNeonClick();
+    triggerHaptic("tap");
     setSubmitting(true);
     try {
       await submitSecretVote(roomCode, "who_is_more", myRole, choice);
@@ -55,6 +84,8 @@ export default function WhoIsMoreGame({
 
   const handleNext = async () => {
     if (!isHost || submitting) return;
+    playNeonClick();
+    triggerHaptic("tap");
     setSubmitting(true);
     try {
       await hostNextSecretVoteRound(roomCode, "who_is_more");
@@ -65,6 +96,14 @@ export default function WhoIsMoreGame({
 
   return (
     <div className="space-y-4">
+      {/* Synced Optional Round Timer (15s / 30s) */}
+      <RoundTimer
+        roomCode={roomCode}
+        isHost={isHost}
+        timer={room.gameState.timer}
+        roundCompleted={bothRevealed}
+      />
+
       {/* Question Card */}
       <div className="cyber-card rounded-3xl p-6 text-center space-y-3 relative overflow-hidden">
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#00F0FF]/15 border border-[#00F0FF]/40 text-[#00F0FF] text-xs font-extrabold">

@@ -1,8 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { RotateCcw, Trophy } from "lucide-react";
 import { hostResetCurrentGame, playXOMove } from "@/lib/gameService";
+import {
+  playNeonClick,
+  playWinFanfare,
+  triggerHaptic,
+} from "@/lib/soundEffects";
 import type { PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
 
 interface XOGameProps {
@@ -28,6 +33,15 @@ export default function XOGame({
     starter: "p1" as PlayerId,
   };
 
+  const prevWinnerRef = useRef<typeof xo.winner>(xo.winner);
+  useEffect(() => {
+    if (prevWinnerRef.current === null && xo.winner !== null) {
+      playWinFanfare();
+      triggerHaptic("win");
+    }
+    prevWinnerRef.current = xo.winner;
+  }, [xo.winner]);
+
   const isHost = myRole === "p1";
   const isMyTurn = room.currentTurn === myRole && xo.winner === null;
   const hostName = players.p1?.name || room.hostName || "المضيف";
@@ -35,6 +49,8 @@ export default function XOGame({
 
   const handleCellClick = async (idx: number) => {
     if (!isMyTurn || xo.board[idx] !== null || submitting) return;
+    playNeonClick();
+    triggerHaptic("tap");
     setSubmitting(true);
     try {
       await playXOMove(roomCode, myRole, idx);
@@ -45,6 +61,8 @@ export default function XOGame({
 
   const handleQuickReset = async () => {
     if (!isHost || submitting) return;
+    playNeonClick();
+    triggerHaptic("tap");
     setSubmitting(true);
     try {
       await hostResetCurrentGame(roomCode, "xo", room.gameState);
@@ -104,9 +122,7 @@ export default function XOGame({
             {winnerMessage}
           </span>
         ) : isMyTurn ? (
-          <span>
-            ⚡ دورك الآن! ضع علامة ({myRole === "p1" ? "X" : "O"})
-          </span>
+          <span>⚡ دورك الآن! ضع علامة ({myRole === "p1" ? "X" : "O"})</span>
         ) : (
           <span>
             بانتظار حركة{" "}

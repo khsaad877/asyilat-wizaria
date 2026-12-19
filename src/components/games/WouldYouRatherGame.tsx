@@ -1,9 +1,28 @@
 "use client";
 
-import React, { useState } from "react";
-import { ArrowLeft, EyeOff, Flame, Lock, Scale } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  Check,
+  EyeOff,
+  Flame,
+  Lock,
+  PlusCircle,
+  Scale,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { WOULD_YOU_RATHER_QUESTIONS } from "@/lib/couplesData";
-import { hostNextSecretVoteRound, submitSecretVote } from "@/lib/gameService";
+import {
+  addCustomWouldYouRather,
+  hostNextSecretVoteRound,
+  submitSecretVote,
+} from "@/lib/gameService";
+import {
+  playNeonClick,
+  playWinFanfare,
+  triggerHaptic,
+} from "@/lib/soundEffects";
 import type { PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
 
 interface WouldYouRatherGameProps {
@@ -21,15 +40,36 @@ export default function WouldYouRatherGame({
 }: WouldYouRatherGameProps) {
   const [submitting, setSubmitting] = useState(false);
 
+  // Custom question form state
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [customA, setCustomA] = useState("");
+  const [customB, setCustomB] = useState("");
+  const [addingCustom, setAddingCustom] = useState(false);
+  const [customToast, setCustomToast] = useState<string | null>(null);
+
+  const customList = room.gameState.customWouldYouRather ?? [];
+  const combinedDeck = [
+    ...WOULD_YOU_RATHER_QUESTIONS.map((q) => ({
+      ...q,
+      addedByName: null as string | null,
+    })),
+    ...customList.map((c) => ({
+      id: c.id,
+      optionA: c.optionA,
+      optionB: c.optionB,
+      addedByName: c.addedByName,
+    })),
+  ];
+
   const state = room.gameState.would_you_rather;
-  const order = state?.order ?? WOULD_YOU_RATHER_QUESTIONS.map((_, i) => i);
+  const order = state?.order ?? combinedDeck.map((_, i) => i);
   const questionIdx = order[state?.questionIndex ?? 0] ?? 0;
-  const item =
-    WOULD_YOU_RATHER_QUESTIONS[questionIdx] ?? WOULD_YOU_RATHER_QUESTIONS[0];
+  const item = combinedDeck[questionIdx] ?? combinedDeck[0];
 
   const isHost = myRole === "p1";
   const hostName = players.p1?.name || room.hostName || "المضيف";
   const guestName = players.p2?.name || "الضيف";
+  const myName = myRole === "p1" ? hostName : guestName;
 
   const p1Answer = players.p1?.lastAnswer ?? null;
   const p2Answer = players.p2?.lastAnswer ?? null;
@@ -40,8 +80,24 @@ export default function WouldYouRatherGame({
   const bothRevealed = p1Answer !== null && p2Answer !== null;
   const isMatched = bothRevealed && p1Answer === p2Answer;
 
+  const prevRevealedRef = useRef<boolean>(bothRevealed);
+  useEffect(() => {
+    if (!prevRevealedRef.current && bothRevealed) {
+      if (isMatched) {
+        playWinFanfare();
+        triggerHaptic("win");
+      } else {
+        playNeonClick();
+        triggerHaptic("tap");
+      }
+    }
+    prevRevealedRef.current = bothRevealed;
+  }, [bothRevealed, isMatched]);
+
   const handleChoose = async (option: "A" | "B") => {
     if (myAnswer !== null || submitting) return;
+    playNeonClick();
+    triggerHaptic("tap");
     setSubmitting(true);
     try {
       await submitSecretVote(roomCode, "would_you_rather", myRole, option);
@@ -52,11 +108,37 @@ export default function WouldYouRatherGame({
 
   const handleNext = async () => {
     if (!isHost || submitting) return;
+    playNeonClick();
+    triggerHaptic("tap");
     setSubmitting(true);
     try {
       await hostNextSecretVoteRound(roomCode, "would_you_rather");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleAddCustom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customA.trim() || !customB.trim() || addingCustom) return;
+    playNeonClick();
+    triggerHaptic("tap");
+    setAddingCustom(true);
+    try {
+      await addCustomWouldYouRather(
+        roomCode,
+        myRole,
+        myName,
+        customA,
+        customB
+      );
+      setCustomA("");
+      setCustomB("");
+      setShowAddForm(false);
+      setCustomToast("✓ تمت إضافة سؤالك الخاص وسيدخل في الدور القادم!");
+      window.setTimeout(() => setCustomToast(null), 2800);
+    } finally {
+      setAddingCustom(false);
     }
   };
 
@@ -67,8 +149,16 @@ export default function WouldYouRatherGame({
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FCEE0A]/15 border border-[#FCEE0A]/45 text-[#FCEE0A] text-xs font-extrabold">
           <Scale className="w-3.5 h-3.5" />
           وش تختار؟ • جولة {(state?.questionIndex ?? 0) + 1} من{" "}
-          {WOULD_YOU_RATHER_QUESTIONS.length}
+          {combinedDeck.length}
         </div>
+        {item.addedByName && (
+          <div className="flex justify-center">
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FF007F]/15 border border-[#FF007F]/50 text-[#FF007F] text-[11px] font-extrabold">
+              <Sparkles className="w-3 h-3" />
+              سؤال خاص من {item.addedByName}
+            </span>
+          </div>
+        )}
         {!bothRevealed && (
           <p className="flex items-center justify-center gap-1.5 text-xs text-[#98A2C3]">
             <EyeOff className="w-3.5 h-3.5 text-[#00F0FF]" />
@@ -93,7 +183,6 @@ export default function WouldYouRatherGame({
               label: "الخيار الأول",
               text: item.optionA,
               cardStyle: "cyber-card-pink",
-              accent: "#FF007F",
               badgeCls: "bg-[#FF007F]/15 text-[#FF007F] border-[#FF007F]/45",
             },
             {
@@ -101,7 +190,6 @@ export default function WouldYouRatherGame({
               label: "الخيار الثاني",
               text: item.optionB,
               cardStyle: "cyber-card",
-              accent: "#00F0FF",
               badgeCls: "bg-[#00F0FF]/15 text-[#00F0FF] border-[#00F0FF]/45",
             },
           ] as const
@@ -191,9 +279,7 @@ export default function WouldYouRatherGame({
                 نفس الاختيار! توافق رهيب (+1 توافق) ⚡
               </span>
             ) : (
-              <span className="text-sm">
-                كل واحد له ذوق مختلف هالمرة! 😉
-              </span>
+              <span className="text-sm">كل واحد له ذوق مختلف هالمرة! 😉</span>
             )}
           </div>
 
@@ -214,6 +300,79 @@ export default function WouldYouRatherGame({
           )}
         </div>
       )}
+
+      {/* Feature 6: Add Custom Would You Rather Question */}
+      <div className="pt-1 space-y-2.5">
+        {customToast && (
+          <div className="rounded-xl py-2 px-3 bg-[#00F0FF]/15 border border-[#00F0FF]/50 text-[#00F0FF] text-xs font-extrabold text-center flex items-center justify-center gap-1.5">
+            <Check className="w-4 h-4" />
+            {customToast}
+          </div>
+        )}
+
+        {!showAddForm ? (
+          <button
+            type="button"
+            onClick={() => {
+              playNeonClick();
+              setShowAddForm(true);
+            }}
+            className="w-full py-2.5 px-4 rounded-2xl bg-[#0E0E1F]/80 border border-dashed border-[#FCEE0A]/45 text-[#FCEE0A] text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-[#FCEE0A]/10 active:scale-[0.98] transition cursor-pointer"
+          >
+            <PlusCircle className="w-4 h-4" />
+            أضف سؤال «وش تختار؟» خاص للغرفة
+            {customList.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-md bg-[#FCEE0A]/20 text-[10px] tabular-nums">
+                +{customList.length}
+              </span>
+            )}
+          </button>
+        ) : (
+          <form
+            onSubmit={handleAddCustom}
+            className="cyber-card-yellow rounded-2xl p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-black text-[#FCEE0A]">
+                ✨ أضف خيارين خاصين (تُحفظ في الغرفة)
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowAddForm(false)}
+                className="p-1 rounded-lg text-[#98A2C3] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <input
+              type="text"
+              maxLength={100}
+              value={customA}
+              onChange={(e) => setCustomA(e.target.value)}
+              placeholder="الخيار الأول..."
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#06060E]/90 border border-[#FF007F]/45 text-white placeholder-[#98A2C3]/60 text-sm font-bold focus:outline-none focus:border-[#FF007F]"
+            />
+
+            <input
+              type="text"
+              maxLength={100}
+              value={customB}
+              onChange={(e) => setCustomB(e.target.value)}
+              placeholder="الخيار الثاني..."
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#06060E]/90 border border-[#00F0FF]/45 text-white placeholder-[#98A2C3]/60 text-sm font-bold focus:outline-none focus:border-[#00F0FF]"
+            />
+
+            <button
+              type="submit"
+              disabled={!customA.trim() || !customB.trim() || addingCustom}
+              className="w-full py-2.5 px-4 rounded-xl bg-[#FCEE0A] text-[#06060E] font-black text-sm hover:brightness-110 disabled:opacity-45 active:scale-[0.98] transition cursor-pointer"
+            >
+              {addingCustom ? "جاري الإضافة..." : "حفظ وإدخال السؤال في الدور"}
+            </button>
+          </form>
+        )}
+      </div>
     </div>
   );
 }

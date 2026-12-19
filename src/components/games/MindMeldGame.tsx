@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Brain,
@@ -10,12 +10,18 @@ import {
   Lock,
   Send,
 } from "lucide-react";
+import RoundTimer from "@/components/RoundTimer";
 import { MIND_MELD_QUESTIONS } from "@/lib/couplesData";
 import {
   hostAwardMindMeldMatch,
   hostNextMindMeldRound,
   submitMindMeldAnswer,
 } from "@/lib/gameService";
+import {
+  playNeonClick,
+  playWinFanfare,
+  triggerHaptic,
+} from "@/lib/soundEffects";
 import type { PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
 
 interface MindMeldGameProps {
@@ -54,10 +60,21 @@ export default function MindMeldGame({
   const alreadyAwarded =
     state !== undefined && state.awardedForRound === state.roundNumber;
 
+  const prevAwardedRef = useRef<boolean>(alreadyAwarded);
+  useEffect(() => {
+    if (!prevAwardedRef.current && alreadyAwarded) {
+      playWinFanfare();
+      triggerHaptic("win");
+    }
+    prevAwardedRef.current = alreadyAwarded;
+  }, [alreadyAwarded]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = draft.trim();
     if (!trimmed || myAnswer !== null || submitting) return;
+    playNeonClick();
+    triggerHaptic("tap");
     setSubmitting(true);
     try {
       await submitMindMeldAnswer(roomCode, myRole, trimmed);
@@ -69,6 +86,7 @@ export default function MindMeldGame({
 
   const handleAwardMatch = async () => {
     if (!isHost || !bothRevealed || alreadyAwarded || submitting) return;
+    playNeonClick();
     setSubmitting(true);
     try {
       await hostAwardMindMeldMatch(roomCode);
@@ -79,6 +97,8 @@ export default function MindMeldGame({
 
   const handleNext = async () => {
     if (!isHost || submitting) return;
+    playNeonClick();
+    triggerHaptic("tap");
     setSubmitting(true);
     try {
       await hostNextMindMeldRound(roomCode);
@@ -90,6 +110,14 @@ export default function MindMeldGame({
 
   return (
     <div className="space-y-4">
+      {/* Synced Optional Round Timer (15s / 30s) */}
+      <RoundTimer
+        roomCode={roomCode}
+        isHost={isHost}
+        timer={room.gameState.timer}
+        roundCompleted={bothRevealed}
+      />
+
       {/* Open Question Card */}
       <div className="cyber-card-yellow rounded-3xl p-6 text-center space-y-3">
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FCEE0A]/15 border border-[#FCEE0A]/45 text-[#FCEE0A] text-xs font-extrabold">
@@ -151,9 +179,7 @@ export default function MindMeldGame({
               <div className="text-sm font-bold text-[#98A2C3]">
                 إجابتك المسجّلة سراً:
               </div>
-              <div className="text-lg font-black text-white">
-                «{myAnswer}»
-              </div>
+              <div className="text-lg font-black text-white">«{myAnswer}»</div>
               <p className="text-xs text-[#98A2C3] pt-1">
                 بانتظار الطرف الآخر يرسل إجابته لتنكشف معاً...
               </p>
@@ -188,7 +214,7 @@ export default function MindMeldGame({
           {alreadyAwarded && (
             <div className="rounded-2xl py-3 px-4 text-center bg-[#FCEE0A]/15 border border-[#FCEE0A]/60 text-[#FCEE0A] font-black text-sm flex items-center justify-center gap-2 glow-yellow">
               <CheckCircle2 className="w-5 h-5" />
-              تم احتساب نقطة التوافق لهذه الجولة! (+1) 🔥
+              تم احتساب نقطة التوافق وإضافة +1 للطرفين في اللوحة! 🔥
             </div>
           )}
 
@@ -202,7 +228,7 @@ export default function MindMeldGame({
                   className="w-full py-3.5 px-4 rounded-2xl bg-[#FCEE0A] text-[#06060E] font-black text-base flex items-center justify-center gap-2 glow-yellow hover:brightness-110 active:scale-[0.98] transition cursor-pointer"
                 >
                   <HeartHandshake className="w-5 h-5" />
-                  احتساب نقطة توافق (+1)
+                  احتساب نقطة توافق (+1 للطرفين)
                 </button>
               )}
 

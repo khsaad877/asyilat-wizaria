@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
-import { Check, Copy, Link2, MessageCircle, Radio } from "lucide-react";
+import { Check, Copy, MessageCircle, Radio, Share2 } from "lucide-react";
+import { playNeonClick, triggerHaptic } from "@/lib/soundEffects";
 
 interface WaitingLobbyProps {
   roomCode: string;
@@ -14,34 +15,60 @@ export default function WaitingLobby({
 }: WaitingLobbyProps) {
   const [copied, setCopied] = useState<"code" | "link" | null>(null);
 
+  // Direct link with ?room=CODE so opening on Guest's device auto-fills the code
   const getShareUrl = () => {
-    if (typeof window === "undefined") return `/room/${roomCode}`;
-    return `${window.location.origin}/room/${roomCode}`;
+    if (typeof window === "undefined") return `/?room=${roomCode}`;
+    return `${window.location.origin}/?room=${roomCode}`;
   };
 
-  const handleCopyCode = async () => {
+  const copySafely = async (text: string): Promise<boolean> => {
     try {
-      await navigator.clipboard.writeText(roomCode);
-      setCopied("code");
-      window.setTimeout(() => setCopied(null), 2000);
+      await navigator.clipboard.writeText(text);
+      return true;
     } catch {
-      // Ignore clipboard failure
+      return false;
     }
   };
 
-  const handleCopyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(getShareUrl());
+  const handleCopyCode = async () => {
+    playNeonClick();
+    triggerHaptic("tap");
+    if (await copySafely(roomCode)) {
+      setCopied("code");
+      window.setTimeout(() => setCopied(null), 2000);
+    }
+  };
+
+  const handleShareLink = async () => {
+    playNeonClick();
+    triggerHaptic("tap");
+    const shareUrl = getShareUrl();
+
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      try {
+        await navigator.share({
+          title: "أسئلة وزارية ⚡",
+          text: `فتحت لنا غرفة في "أسئلة وزارية"! رقم الغرفة: ${roomCode}`,
+          url: shareUrl,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") {
+          return;
+        }
+      }
+    }
+
+    if (await copySafely(shareUrl)) {
       setCopied("link");
       window.setTimeout(() => setCopied(null), 2000);
-    } catch {
-      // Ignore clipboard failure
     }
   };
 
   const handleWhatsApp = () => {
+    playNeonClick();
     const shareUrl = getShareUrl();
-    const message = `⚡ أهلاً! فتحت لنا غرفة في لعبة "أسئلة وزارية"\n🔑 رقم الضيف: ${roomCode}\n🔗 ادخل مباشرة من هنا:\n${shareUrl}`;
+    const message = `⚡ أهلاً! فتحت لنا غرفة في لعبة "أسئلة وزارية"\n🔑 رقم الضيف: ${roomCode}\n🔗 ادخل مباشرة (يتعبأ الرقم تلقائياً):\n${shareUrl}`;
     window.open(
       `https://wa.me/?text=${encodeURIComponent(message)}`,
       "_blank",
@@ -50,7 +77,7 @@ export default function WaitingLobby({
   };
 
   return (
-    <div className="w-full max-w-lg mx-auto px-4 py-6">
+    <div className="w-full max-w-lg mx-auto px-4 py-6 pb-24">
       <div className="cyber-card-pink rounded-3xl p-6 text-center space-y-6 relative overflow-hidden">
         {/* Top live status */}
         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#FF007F]/15 border border-[#FF007F]/45 text-[#FF007F] text-xs font-extrabold">
@@ -63,9 +90,9 @@ export default function WaitingLobby({
             حياك الله يا {hostName} 👋
           </h2>
           <p className="text-sm text-[#98A2C3] leading-relaxed">
-            أرسل <span className="text-[#FCEE0A] font-bold">رقم الضيف</span> أو
-            الرابط المباشر لشريكك في الواتساب، وبمجرد دخوله ستنفتح قائمة الألعاب
-            فوراً!
+            شارك الرابط المباشر أو{" "}
+            <span className="text-[#FCEE0A] font-bold">رقم الضيف</span> مع شريكك،
+            وسيتعبأ كود الغرفة تلقائياً عنده فور فتح الرابط!
           </p>
         </div>
 
@@ -86,14 +113,32 @@ export default function WaitingLobby({
         <div className="space-y-3">
           <button
             type="button"
-            onClick={handleWhatsApp}
+            onClick={handleShareLink}
             className="w-full py-3.5 px-4 rounded-2xl bg-[#00F0FF] text-[#06060E] font-black text-base flex items-center justify-center gap-2 glow-cyan hover:brightness-110 active:scale-[0.98] transition cursor-pointer"
           >
-            <MessageCircle className="w-5 h-5" />
-            إرسال الدعوة عبر واتساب
+            {copied === "link" ? (
+              <>
+                <Check className="w-5 h-5" />
+                تم نسخ رابط الدعوة!
+              </>
+            ) : (
+              <>
+                <Share2 className="w-5 h-5" />
+                مشاركة / نسخ رابط الغرفة
+              </>
+            )}
           </button>
 
           <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={handleWhatsApp}
+              className="py-3 px-3 rounded-xl bg-[#0E0E1F] border border-[#00F0FF]/45 text-[#00F0FF] font-bold text-sm flex items-center justify-center gap-1.5 hover:bg-[#00F0FF]/10 active:scale-95 transition cursor-pointer"
+            >
+              <MessageCircle className="w-4 h-4" />
+              إرسال واتساب
+            </button>
+
             <button
               type="button"
               onClick={handleCopyCode}
@@ -107,25 +152,7 @@ export default function WaitingLobby({
               ) : (
                 <>
                   <Copy className="w-4 h-4" />
-                  نسخ الرقم
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleCopyLink}
-              className="py-3 px-3 rounded-xl bg-[#0E0E1F] border border-[#00F0FF]/45 text-[#00F0FF] font-bold text-sm flex items-center justify-center gap-1.5 hover:bg-[#00F0FF]/10 active:scale-95 transition cursor-pointer"
-            >
-              {copied === "link" ? (
-                <>
-                  <Check className="w-4 h-4" />
-                  تم نسخ الرابط
-                </>
-              ) : (
-                <>
-                  <Link2 className="w-4 h-4" />
-                  نسخ الرابط
+                  نسخ الرقم فقط
                 </>
               )}
             </button>
