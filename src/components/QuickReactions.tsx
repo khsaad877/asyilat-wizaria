@@ -1,14 +1,21 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { MessageCircle } from "lucide-react";
 import { sendQuickReaction, subscribeToReactions } from "@/lib/gameService";
-import { playReactionPop, triggerHaptic } from "@/lib/soundEffects";
+import {
+  playNeonClick,
+  playReactionPop,
+  triggerHaptic,
+} from "@/lib/soundEffects";
 import type { PlayerId } from "@/lib/types";
 
 interface QuickReactionsProps {
   roomCode: string;
   myRole: PlayerId;
   myName: string;
+  unreadChatCount: number;
+  onOpenChat: () => void;
 }
 
 interface FloatingItem {
@@ -25,6 +32,8 @@ export default function QuickReactions({
   roomCode,
   myRole,
   myName,
+  unreadChatCount,
+  onOpenChat,
 }: QuickReactionsProps) {
   const [floating, setFloating] = useState<FloatingItem[]>([]);
   const [cooldown, setCooldown] = useState(false);
@@ -120,20 +129,57 @@ export default function QuickReactions({
         })}
       </div>
 
-      {/* Fixed Compact Bottom Reaction Dock */}
+      {/* Fixed Compact Bottom Dock: 5 Quick Reactions + Live Chat Launcher */}
       <div className="fixed bottom-3 inset-x-0 z-40 px-3 pointer-events-none">
-        <div className="max-w-sm mx-auto pointer-events-auto cyber-card rounded-full px-2.5 py-1.5 flex items-center justify-around gap-1">
-          {REACTION_EMOJIS.map((emoji) => (
-            <button
-              key={emoji}
-              type="button"
-              onClick={() => handleSend(emoji)}
-              aria-label={`إرسال تفاعل ${emoji}`}
-              className="w-11 h-11 rounded-full flex items-center justify-center text-2xl hover:scale-110 active:scale-125 transition-transform duration-150 cursor-pointer select-none"
-            >
-              {emoji}
-            </button>
-          ))}
+        <div className="max-w-md mx-auto pointer-events-auto cyber-card rounded-full px-2 py-1.5 flex items-center justify-between gap-1">
+          <div className="flex items-center justify-around flex-1 gap-0.5">
+            {REACTION_EMOJIS.map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                onClick={() => handleSend(emoji)}
+                aria-label={`إرسال تفاعل ${emoji}`}
+                className="w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center text-xl sm:text-2xl hover:scale-110 active:scale-125 transition-transform duration-150 cursor-pointer select-none"
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
+
+          <div
+            className="w-px h-7 shrink-0"
+            style={{ background: "var(--border-subtle)" }}
+          />
+
+          {/* Live Room Chat Button with Unread Indicator */}
+          <button
+            type="button"
+            onClick={() => {
+              playNeonClick();
+              triggerHaptic("tap");
+              onOpenChat();
+            }}
+            aria-label="فتح محادثة الغرفة"
+            className="relative h-10 px-3.5 rounded-full font-black text-xs inline-flex items-center gap-1.5 shrink-0 active:scale-95 transition cursor-pointer glow-cyan"
+            style={{
+              background: "var(--p2)",
+              color: "var(--p2-on)",
+            }}
+          >
+            <MessageCircle className="w-4 h-4" />
+            <span>شات</span>
+            {unreadChatCount > 0 && (
+              <span
+                className="absolute -top-1.5 -left-1 min-w-[20px] h-5 px-1 rounded-full text-[10px] font-black flex items-center justify-center animate-bounce shadow-md tabular-nums"
+                style={{
+                  background: "var(--p1)",
+                  color: "var(--p1-on)",
+                }}
+              >
+                {unreadChatCount > 9 ? "+9" : unreadChatCount}
+              </span>
+            )}
+          </button>
         </div>
       </div>
     </>

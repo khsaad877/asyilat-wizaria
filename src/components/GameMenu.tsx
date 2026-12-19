@@ -11,6 +11,7 @@ import {
   Scale,
   Sparkles,
 } from "lucide-react";
+import EmbarrassingModeBar from "@/components/EmbarrassingModeBar";
 import { GAMES_CATALOG, type GameMeta } from "@/lib/couplesData";
 import type { GameMode } from "@/lib/types";
 
@@ -18,6 +19,9 @@ interface GameMenuProps {
   isHost: boolean;
   hostName: string;
   busyMode: GameMode | null;
+  embarrassingMode: boolean;
+  togglingEmbarrassing: boolean;
+  onToggleEmbarrassing: (next: boolean) => void;
   onSelectGame: (mode: Exclude<GameMode, "menu">) => void;
 }
 
@@ -59,10 +63,21 @@ export default function GameMenu({
   isHost,
   hostName,
   busyMode,
+  embarrassingMode,
+  togglingEmbarrassing,
+  onToggleEmbarrassing,
   onSelectGame,
 }: GameMenuProps) {
   return (
     <div className="space-y-4">
+      {/* Synced "محرجة جداً 🔥" Mode Toggle */}
+      <EmbarrassingModeBar
+        enabled={embarrassingMode}
+        isHost={isHost}
+        busy={togglingEmbarrassing}
+        onToggle={onToggleEmbarrassing}
+      />
+
       {/* Status Banner */}
       <div
         className="rounded-2xl p-4 border flex items-center justify-between gap-3"

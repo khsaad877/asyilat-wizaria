@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import AppLogoMark from "@/components/AppLogoMark";
 import { getModeMeta } from "@/lib/themes";
 import type { RoomMode } from "@/lib/types";
 
@@ -21,8 +22,8 @@ export default function CyberLogo({
     size === "sm"
       ? "w-10 h-10"
       : size === "md"
-        ? "w-14 h-14"
-        : "w-20 h-20 sm:w-24 sm:h-24";
+        ? "w-16 h-16"
+        : "w-22 h-22 sm:w-24 sm:h-24";
 
   const titleClass =
     size === "sm"
@@ -36,21 +37,13 @@ export default function CyberLogo({
       <div className={`relative ${iconDim} mb-3 animate-float-soft`}>
         <div
           aria-hidden="true"
-          className="absolute -inset-2 rounded-3xl blur-xl opacity-55"
+          className="absolute -inset-2 rounded-3xl blur-xl opacity-50"
           style={{
             background:
               "linear-gradient(135deg, var(--p1-glow), var(--p2-glow), var(--accent-glow))",
           }}
         />
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src="/icon.svg"
-          alt="شعار أسئلة وزارية"
-          className="relative w-full h-full object-contain rounded-2xl border shadow-lg"
-          style={{
-            borderColor: "var(--p2-border)",
-          }}
-        />
+        <AppLogoMark className="relative w-full h-full drop-shadow-lg" />
       </div>
 
       <div

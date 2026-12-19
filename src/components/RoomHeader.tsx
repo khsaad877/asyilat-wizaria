@@ -13,6 +13,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import AppLogoMark from "@/components/AppLogoMark";
 import ThemeSwitcher from "@/components/ThemeSwitcher";
 import { hostResetScores } from "@/lib/gameService";
 import { resolveRoomMode } from "@/lib/modeData";
@@ -148,9 +149,11 @@ export default function RoomHeader({
       }}
     >
       <div className="max-w-lg mx-auto px-3.5 py-2.5 space-y-2.5">
-        {/* Top Row: Role Badge + Room Code + Share + Theme Switcher + Mute */}
+        {/* Top Row: Mini Logo + Role Badge + Room Code + Share + Theme Switcher + Mute */}
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5 min-w-0">
+            <AppLogoMark className="w-8 h-8 shrink-0" />
+
             <span
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-extrabold border shrink-0"
               style={

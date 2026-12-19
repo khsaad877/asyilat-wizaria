@@ -12,17 +12,30 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import EmbarrassingModeBar from "@/components/EmbarrassingModeBar";
+import ExhaustedDeckCard from "@/components/ExhaustedDeckCard";
 import {
   addCustomWouldYouRather,
   hostNextSecretVoteRound,
+  hostResetQuestionBucket,
   submitSecretVote,
 } from "@/lib/gameService";
-import { getModeContent, resolveRoomMode } from "@/lib/modeData";
+import {
+  findWyrById,
+  getIntensityDeck,
+  resolveRoomMode,
+} from "@/lib/modeData";
 import {
   playNeonClick,
   playWinFanfare,
   triggerHaptic,
 } from "@/lib/soundEffects";
+import {
+  clearLocalUsedIds,
+  getLocalUsedIds,
+  getQuestionBucketKey,
+  markLocalQuestionUsed,
+} from "@/lib/usedQuestions";
 import type { PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
 
 interface WouldYouRatherGameProps {
@@ -30,6 +43,8 @@ interface WouldYouRatherGameProps {
   room: RoomDoc;
   myRole: PlayerId;
   players: { p1: PlayerDoc | null; p2: PlayerDoc | null };
+  togglingEmbarrassing: boolean;
+  onToggleEmbarrassing: (next: boolean) => void;
 }
 
 export default function WouldYouRatherGame({
@@ -37,6 +52,8 @@ export default function WouldYouRatherGame({
   room,
   myRole,
   players,
+  togglingEmbarrassing,
+  onToggleEmbarrassing,
 }: WouldYouRatherGameProps) {
   const [submitting, setSubmitting] = useState(false);
 
@@ -46,27 +63,44 @@ export default function WouldYouRatherGame({
   const [addingCustom, setAddingCustom] = useState(false);
   const [customToast, setCustomToast] = useState<string | null>(null);
 
-  const baseQuestions = getModeContent(
-    resolveRoomMode(room.roomMode)
+  const roomMode = resolveRoomMode(room.roomMode);
+  const embarrassingMode = Boolean(room.embarrassingMode);
+  const bucketKey = getQuestionBucketKey(
+    roomMode,
+    embarrassingMode,
+    "would_you_rather"
+  );
+
+  const baseQuestions = getIntensityDeck(
+    roomMode,
+    embarrassingMode
   ).wouldYouRather;
   const customList = room.gameState.customWouldYouRather ?? [];
-  const combinedDeck = [
-    ...baseQuestions.map((q) => ({
-      ...q,
-      addedByName: null as string | null,
-    })),
-    ...customList.map((c) => ({
-      id: c.id,
-      optionA: c.optionA,
-      optionB: c.optionB,
-      addedByName: c.addedByName,
-    })),
-  ];
+  const totalDeckSize = baseQuestions.length + customList.length;
 
   const state = room.gameState.would_you_rather;
-  const order = state?.order ?? combinedDeck.map((_, i) => i);
-  const questionIdx = order[state?.questionIndex ?? 0] ?? 0;
-  const item = combinedDeck[questionIdx] ?? combinedDeck[0];
+  const isExhausted = Boolean(state?.exhausted);
+
+  const item =
+    findWyrById(
+      roomMode,
+      embarrassingMode,
+      state?.currentQuestionId,
+      customList
+    ) ?? {
+      ...baseQuestions[0],
+      addedByName: null,
+    };
+
+  useEffect(() => {
+    if (!isExhausted && item?.id) {
+      markLocalQuestionUsed(bucketKey, item.id);
+    }
+  }, [bucketKey, item?.id, isExhausted]);
+
+  const usedInRoomCount = (room.gameState.usedQuestionIds?.[bucketKey] ?? [])
+    .length;
+  const remainingCount = Math.max(0, totalDeckSize - usedInRoomCount);
 
   const isHost = myRole === "p1";
   const hostName = players.p1?.name || room.hostName || "المضيف";
@@ -78,7 +112,6 @@ export default function WouldYouRatherGame({
   const myAnswer = myRole === "p1" ? p1Answer : p2Answer;
   const otherAnswered = myRole === "p1" ? p2Answer !== null : p1Answer !== null;
 
-  // STRICT HIDING RULE: never reveal other player's choice until both voted
   const bothRevealed = p1Answer !== null && p2Answer !== null;
   const isMatched = bothRevealed && p1Answer === p2Answer;
 
@@ -97,7 +130,7 @@ export default function WouldYouRatherGame({
   }, [bothRevealed, isMatched]);
 
   const handleChoose = async (option: "A" | "B") => {
-    if (myAnswer !== null || submitting) return;
+    if (myAnswer !== null || submitting || isExhausted) return;
     playNeonClick();
     triggerHaptic("tap");
     setSubmitting(true);
@@ -114,7 +147,21 @@ export default function WouldYouRatherGame({
     triggerHaptic("tap");
     setSubmitting(true);
     try {
-      await hostNextSecretVoteRound(roomCode, "would_you_rather");
+      const localUsed = getLocalUsedIds(bucketKey);
+      await hostNextSecretVoteRound(roomCode, "would_you_rather", localUsed);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResetDeck = async () => {
+    if (!isHost || submitting) return;
+    playNeonClick();
+    triggerHaptic("tap");
+    setSubmitting(true);
+    try {
+      clearLocalUsedIds(bucketKey);
+      await hostResetQuestionBucket(roomCode, "would_you_rather");
     } finally {
       setSubmitting(false);
     }
@@ -137,7 +184,7 @@ export default function WouldYouRatherGame({
       setCustomA("");
       setCustomB("");
       setShowAddForm(false);
-      setCustomToast("✓ تمت إضافة سؤالك الخاص وسيدخل في الدور القادم!");
+      setCustomToast("✓ تمت إضافة سؤالك الخاص وسيدخل تلقائياً في الدور!");
       window.setTimeout(() => setCustomToast(null), 2800);
     } finally {
       setAddingCustom(false);
@@ -146,239 +193,289 @@ export default function WouldYouRatherGame({
 
   return (
     <div className="space-y-4">
-      {/* Header Badge */}
-      <div className="text-center space-y-1.5">
-        <div
-          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-extrabold"
-          style={{
-            background: "var(--accent-soft)",
-            borderColor: "var(--accent-border)",
-            color: "var(--accent)",
-          }}
-        >
-          <Scale className="w-3.5 h-3.5" />
-          وش تختار؟ • جولة {(state?.questionIndex ?? 0) + 1} من{" "}
-          {combinedDeck.length}
-        </div>
-        {item.addedByName && (
-          <div className="flex justify-center">
-            <span
-              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-extrabold"
-              style={{
-                background: "var(--p1-soft)",
-                borderColor: "var(--p1-border)",
-                color: "var(--p1)",
-              }}
-            >
-              <Sparkles className="w-3 h-3" />
-              سؤال خاص من {item.addedByName}
-            </span>
-          </div>
-        )}
-        {!bothRevealed && (
-          <p
-            className="flex items-center justify-center gap-1.5 text-xs"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <EyeOff className="w-3.5 h-3.5" style={{ color: "var(--p2)" }} />
-            اختيارك سري ولن يظهر للطرف الآخر إلا بعد اختياركما معاً
-          </p>
-        )}
-      </div>
+      <EmbarrassingModeBar
+        enabled={embarrassingMode}
+        isHost={isHost}
+        busy={togglingEmbarrassing}
+        onToggle={onToggleEmbarrassing}
+      />
 
-      {/* Partner voted prompt */}
-      {!bothRevealed && myAnswer === null && otherAnswered && (
-        <div
-          className="text-center text-xs font-extrabold border rounded-xl py-2 px-3 animate-pulse"
-          style={{
-            background: "var(--accent-soft)",
-            borderColor: "var(--accent-border)",
-            color: "var(--accent)",
-          }}
-        >
-          الطرف الآخر اختار سراً 🔒 — اختر بطاقتك الآن!
-        </div>
-      )}
-
-      {/* Option A & Option B Cards */}
-      <div className="space-y-3">
-        {(
-          [
-            {
-              key: "A" as const,
-              label: "الخيار الأول",
-              text: item.optionA,
-              cardStyle: "cyber-card-pink",
-              toneColor: "var(--p1)",
-              toneSoft: "var(--p1-soft)",
-              toneBorder: "var(--p1-border)",
-            },
-            {
-              key: "B" as const,
-              label: "الخيار الثاني",
-              text: item.optionB,
-              cardStyle: "cyber-card",
-              toneColor: "var(--p2)",
-              toneSoft: "var(--p2-soft)",
-              toneBorder: "var(--p2-border)",
-            },
-          ] as const
-        ).map((opt) => {
-          const isMySelected = myAnswer === opt.key;
-          const p1PickedThis = bothRevealed && p1Answer === opt.key;
-          const p2PickedThis = bothRevealed && p2Answer === opt.key;
-          const clickable = myAnswer === null && !submitting;
-
-          return (
-            <button
-              key={opt.key}
-              type="button"
-              disabled={!clickable}
-              onClick={() => handleChoose(opt.key)}
-              style={
-                isMySelected && !bothRevealed
-                  ? { boxShadow: "0 0 0 2px var(--accent), 0 0 20px var(--accent-glow)" }
-                  : undefined
-              }
-              className={`w-full text-right rounded-3xl p-5 transition-all duration-200 relative ${
-                opt.cardStyle
-              } ${
-                clickable
-                  ? "hover:scale-[1.01] active:scale-[0.98] cursor-pointer"
-                  : "cursor-default"
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 mb-2">
-                <span
-                  className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border"
-                  style={{
-                    background: opt.toneSoft,
-                    borderColor: opt.toneBorder,
-                    color: opt.toneColor,
-                  }}
-                >
-                  {opt.label}
-                </span>
-
-                {isMySelected && !bothRevealed && (
-                  <span
-                    className="inline-flex items-center gap-1 text-[11px] font-extrabold"
-                    style={{ color: "var(--accent)" }}
-                  >
-                    <Lock className="w-3.5 h-3.5" />
-                    اختيارك السري
-                  </span>
-                )}
-              </div>
-
-              <p
-                className="text-lg font-black leading-relaxed"
-                style={{ color: "var(--text-primary)" }}
-              >
-                {opt.text}
-              </p>
-
-              {/* Revealed voter tags */}
-              {bothRevealed && (p1PickedThis || p2PickedThis) && (
-                <div
-                  className="mt-3 pt-3 border-t flex flex-wrap gap-2"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  {p1PickedThis && (
-                    <span
-                      className="px-3 py-1 rounded-full text-xs font-extrabold border"
-                      style={{
+      {isExhausted ? (
+        <ExhaustedDeckCard
+          title={
+            embarrassingMode
+              ? "خيارات «وش تختار؟» المحرجة جداً"
+              : "خيارات «وش تختار؟»"
+          }
+          isHost={isHost}
+          busy={submitting}
+          onReset={handleResetDeck}
+        />
+      ) : (
+        <>
+          {/* Header Badge */}
+          <div className="text-center space-y-1.5">
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <span
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-extrabold"
+                style={
+                  embarrassingMode
+                    ? {
                         background: "var(--p1-soft)",
                         borderColor: "var(--p1-border)",
                         color: "var(--p1)",
-                      }}
-                    >
-                      ✓ {hostName}
-                    </span>
-                  )}
-                  {p2PickedThis && (
-                    <span
-                      className="px-3 py-1 rounded-full text-xs font-extrabold border"
-                      style={{
-                        background: "var(--p2-soft)",
-                        borderColor: "var(--p2-border)",
-                        color: "var(--p2)",
-                      }}
-                    >
-                      ✓ {guestName}
-                    </span>
-                  )}
-                </div>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Waiting indicator after voting */}
-      {myAnswer !== null && !bothRevealed && (
-        <div
-          className="cyber-card-yellow rounded-2xl p-3.5 text-center text-xs font-bold"
-          style={{ color: "var(--accent)" }}
-        >
-          🔒 تم تسجيل اختيارك سراً — بانتظار اختيار الطرف الآخر...
-        </div>
-      )}
-
-      {/* Match Banner & Host Next Button */}
-      {bothRevealed && (
-        <div className="space-y-3">
-          <div
-            className={`rounded-2xl p-4 text-center border font-black ${
-              isMatched ? "glow-yellow" : ""
-            }`}
-            style={
-              isMatched
-                ? {
-                    background: "var(--accent-soft)",
-                    borderColor: "var(--accent-border)",
-                    color: "var(--accent)",
-                  }
-                : {
-                    background: "var(--surface-card)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }
-            }
-          >
-            {isMatched ? (
-              <span className="inline-flex items-center gap-2 text-base">
-                <Flame className="w-5 h-5" />
-                نفس الاختيار! توافق رهيب (+1 توافق) ⚡
+                      }
+                    : {
+                        background: "var(--accent-soft)",
+                        borderColor: "var(--accent-border)",
+                        color: "var(--accent)",
+                      }
+                }
+              >
+                {embarrassingMode ? (
+                  <Flame className="w-3.5 h-3.5" />
+                ) : (
+                  <Scale className="w-3.5 h-3.5" />
+                )}
+                {embarrassingMode ? "وش تختار؟ • محرجة جداً 🔥" : "وش تختار؟"}
               </span>
-            ) : (
-              <span className="text-sm">كل واحد له ذوق مختلف هالمرة! 😉</span>
+
+              <span
+                className="px-2.5 py-1 rounded-full border text-[11px] font-bold tabular-nums"
+                style={{
+                  background: "var(--surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-muted)",
+                }}
+              >
+                متبقي {remainingCount} بدون تكرار
+              </span>
+            </div>
+
+            {item.addedByName && (
+              <div className="flex justify-center">
+                <span
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-extrabold"
+                  style={{
+                    background: "var(--p1-soft)",
+                    borderColor: "var(--p1-border)",
+                    color: "var(--p1)",
+                  }}
+                >
+                  <Sparkles className="w-3 h-3" />
+                  سؤال خاص من {item.addedByName}
+                </span>
+              </div>
+            )}
+
+            {!bothRevealed && (
+              <p
+                className="flex items-center justify-center gap-1.5 text-xs"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <EyeOff
+                  className="w-3.5 h-3.5"
+                  style={{ color: "var(--p2)" }}
+                />
+                اختيارك سري ولن يظهر للطرف الآخر إلا بعد اختياركما معاً
+              </p>
             )}
           </div>
 
-          {isHost ? (
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={handleNext}
-              className="w-full py-3.5 px-4 rounded-2xl font-black text-base flex items-center justify-center gap-2 glow-cyan hover:brightness-110 active:scale-[0.98] transition cursor-pointer"
+          {!bothRevealed && myAnswer === null && otherAnswered && (
+            <div
+              className="text-center text-xs font-extrabold border rounded-xl py-2 px-3 animate-pulse"
               style={{
-                background: "var(--p2)",
-                color: "var(--p2-on)",
+                background: "var(--accent-soft)",
+                borderColor: "var(--accent-border)",
+                color: "var(--accent)",
               }}
             >
-              الخيار التالي
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-          ) : (
-            <div
-              className="text-center text-xs py-1"
-              style={{ color: "var(--text-muted)" }}
-            >
-              بانتظار المضيف ينتقل للسؤال التالي...
+              الطرف الآخر اختار سراً 🔒 — اختر بطاقتك الآن!
             </div>
           )}
-        </div>
+
+          {/* Option A & Option B Cards */}
+          <div className="space-y-3">
+            {(
+              [
+                {
+                  key: "A" as const,
+                  label: "الخيار الأول",
+                  text: item.optionA,
+                  cardStyle: "cyber-card-pink",
+                  toneColor: "var(--p1)",
+                  toneSoft: "var(--p1-soft)",
+                  toneBorder: "var(--p1-border)",
+                },
+                {
+                  key: "B" as const,
+                  label: "الخيار الثاني",
+                  text: item.optionB,
+                  cardStyle: "cyber-card",
+                  toneColor: "var(--p2)",
+                  toneSoft: "var(--p2-soft)",
+                  toneBorder: "var(--p2-border)",
+                },
+              ] as const
+            ).map((opt) => {
+              const isMySelected = myAnswer === opt.key;
+              const p1PickedThis = bothRevealed && p1Answer === opt.key;
+              const p2PickedThis = bothRevealed && p2Answer === opt.key;
+              const clickable = myAnswer === null && !submitting;
+
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  disabled={!clickable}
+                  onClick={() => handleChoose(opt.key)}
+                  style={
+                    isMySelected && !bothRevealed
+                      ? {
+                          boxShadow:
+                            "0 0 0 2px var(--accent), 0 0 20px var(--accent-glow)",
+                        }
+                      : undefined
+                  }
+                  className={`w-full text-right rounded-3xl p-5 transition-all duration-200 relative ${
+                    opt.cardStyle
+                  } ${
+                    clickable
+                      ? "hover:scale-[1.01] active:scale-[0.98] cursor-pointer"
+                      : "cursor-default"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span
+                      className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border"
+                      style={{
+                        background: opt.toneSoft,
+                        borderColor: opt.toneBorder,
+                        color: opt.toneColor,
+                      }}
+                    >
+                      {opt.label}
+                    </span>
+
+                    {isMySelected && !bothRevealed && (
+                      <span
+                        className="inline-flex items-center gap-1 text-[11px] font-extrabold"
+                        style={{ color: "var(--accent)" }}
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        اختيارك السري
+                      </span>
+                    )}
+                  </div>
+
+                  <p
+                    className="text-lg font-black leading-relaxed"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {opt.text}
+                  </p>
+
+                  {bothRevealed && (p1PickedThis || p2PickedThis) && (
+                    <div
+                      className="mt-3 pt-3 border-t flex flex-wrap gap-2"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    >
+                      {p1PickedThis && (
+                        <span
+                          className="px-3 py-1 rounded-full text-xs font-extrabold border"
+                          style={{
+                            background: "var(--p1-soft)",
+                            borderColor: "var(--p1-border)",
+                            color: "var(--p1)",
+                          }}
+                        >
+                          ✓ {hostName}
+                        </span>
+                      )}
+                      {p2PickedThis && (
+                        <span
+                          className="px-3 py-1 rounded-full text-xs font-extrabold border"
+                          style={{
+                            background: "var(--p2-soft)",
+                            borderColor: "var(--p2-border)",
+                            color: "var(--p2)",
+                          }}
+                        >
+                          ✓ {guestName}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {myAnswer !== null && !bothRevealed && (
+            <div
+              className="cyber-card-yellow rounded-2xl p-3.5 text-center text-xs font-bold"
+              style={{ color: "var(--accent)" }}
+            >
+              🔒 تم تسجيل اختيارك سراً — بانتظار اختيار الطرف الآخر...
+            </div>
+          )}
+
+          {bothRevealed && (
+            <div className="space-y-3">
+              <div
+                className={`rounded-2xl p-4 text-center border font-black ${
+                  isMatched ? "glow-yellow" : ""
+                }`}
+                style={
+                  isMatched
+                    ? {
+                        background: "var(--accent-soft)",
+                        borderColor: "var(--accent-border)",
+                        color: "var(--accent)",
+                      }
+                    : {
+                        background: "var(--surface-card)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }
+                }
+              >
+                {isMatched ? (
+                  <span className="inline-flex items-center gap-2 text-base">
+                    <Flame className="w-5 h-5" />
+                    نفس الاختيار! توافق رهيب (+1 توافق) ⚡
+                  </span>
+                ) : (
+                  <span className="text-sm">كل واحد له ذوق مختلف هالمرة! 😉</span>
+                )}
+              </div>
+
+              {isHost ? (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleNext}
+                  className="w-full py-3.5 px-4 rounded-2xl font-black text-base flex items-center justify-center gap-2 glow-cyan hover:brightness-110 active:scale-[0.98] transition cursor-pointer"
+                  style={{
+                    background: "var(--p2)",
+                    color: "var(--p2-on)",
+                  }}
+                >
+                  الخيار التالي
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+              ) : (
+                <div
+                  className="text-center text-xs py-1"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  بانتظار المضيف ينتقل للسؤال التالي...
+                </div>
+              )}
+            </div>
+          )}
+        </>
       )}
 
       {/* Add Custom Would You Rather Question */}

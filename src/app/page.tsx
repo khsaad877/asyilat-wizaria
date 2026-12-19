@@ -16,6 +16,7 @@ import {
   Zap,
 } from "lucide-react";
 import CyberLogo from "@/components/CyberLogo";
+import GirlsBackdrop from "@/components/GirlsBackdrop";
 import ThemeSwitcher from "@/components/ThemeSwitcher";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import {
@@ -179,7 +180,9 @@ export default function HomePage() {
   };
 
   return (
-    <main className="flex-1 w-full max-w-md mx-auto px-4 py-5 sm:py-8 flex flex-col justify-between gap-6">
+    <>
+      <GirlsBackdrop mode={selectedMode} />
+      <main className="relative z-10 flex-1 w-full max-w-md mx-auto px-4 py-5 sm:py-8 flex flex-col justify-between gap-6">
       {/* Reads ?room=CODE safely inside Suspense for Next.js 16 */}
       <Suspense fallback={null}>
         <RoomQueryReader onRoomParam={handleRoomParam} />
@@ -614,9 +617,10 @@ export default function HomePage() {
           className="text-[11px]"
           style={{ color: "var(--text-muted)" }}
         >
-          3 أقسام × 9 ثيمات • يُفتح مباشرة من الجوال بدون تحميل
+          3 أقسام × 9 ثيمات • أسئلة متجددة بدون تكرار • شات نصي وصوتي
         </p>
       </footer>
     </main>
+    </>
   );
 }

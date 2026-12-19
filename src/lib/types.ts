@@ -4,6 +4,14 @@ export type PlayerId = "p1" | "p2";
 export type PlayerRole = "host" | "guest";
 export type RoomStatus = "waiting" | "active";
 export type RoomMode = "couples" | "guys" | "girls";
+export type QuestionIntensity = "normal" | "embarrassing";
+
+export type QuestionCategory =
+  | "who_is_more"
+  | "would_you_rather"
+  | "truth"
+  | "dare"
+  | "mind_meld";
 
 export type ThemeId =
   | "cyberpunk"
@@ -56,6 +64,8 @@ export interface XOGameState {
 export interface SecretVoteGameState {
   questionIndex: number;
   order: number[];
+  currentQuestionId?: string | null;
+  exhausted?: boolean;
   roundNumber: number;
   matchScoredForRound: number;
 }
@@ -68,6 +78,7 @@ export interface TruthDareGameState {
   usedTruthIds: string[];
   usedDareIds: string[];
   cardStatus: "picking" | "revealed";
+  exhaustedType?: "truth" | "dare" | null;
   lastActionNote: string | null;
 }
 
@@ -103,6 +114,17 @@ export interface QuickReactionDoc {
   clientTs: number;
 }
 
+export interface ChatMessageDoc {
+  id: string;
+  type: "text" | "audio";
+  text?: string;
+  audioDataUrl?: string;
+  audioDurationSec?: number;
+  senderRole: PlayerId;
+  senderName: string;
+  clientTs: number;
+}
+
 export interface MemoryCard {
   id: number;
   symbolId: string;
@@ -126,22 +148,28 @@ export interface MemoryMetaState {
 export interface MindMeldGameState {
   questionIndex: number;
   order: number[];
+  currentQuestionId?: string | null;
+  exhausted?: boolean;
   roundNumber: number;
   awardedForRound: number;
 }
 
 export interface RoomGameState {
-  // Stored directly at gameState.skipsLeft so Truth or Dare skips survive refreshes
+  // Persisted Truth or Dare skips
   skipsLeft: {
     p1: number;
     p2: number;
   };
+  // Tracked used question IDs per bucket (`${roomMode}_${intensity}_${category}`) in Firestore
+  usedQuestionIds?: Record<string, string[]>;
+  // Synced reset counters so both devices clear localStorage when Host resets an exhausted category
+  resetVersions?: Record<string, number>;
   // Optional synced round timer for Who Is More & Mind Meld
   timer?: RoundTimerState;
   // Room-scoped custom Truth/Dare cards & Would You Rather questions
   customTruthDare?: CustomTruthDareItem[];
   customWouldYouRather?: CustomWyrItem[];
-  // Stored directly at gameState.cards (shuffled once on the Host) for Memory Match
+  // Shuffled once on Host for Memory Match
   cards?: MemoryCard[];
   memoryMeta?: MemoryMetaState;
   xo?: XOGameState;
@@ -153,6 +181,7 @@ export interface RoomGameState {
 
 export interface RoomDoc {
   roomMode?: RoomMode;
+  embarrassingMode?: boolean;
   hostName: string;
   guestCode: string;
   status: RoomStatus;

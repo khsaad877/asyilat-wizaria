@@ -8,8 +8,8 @@ import {
   resolveMemoryMismatch,
 } from "@/lib/gameService";
 import {
-  getModeContent,
-  MODE_CONTENT,
+  getModeMemorySymbols,
+  MODE_MEMORY_SYMBOLS,
   resolveRoomMode,
   type ModeMemorySymbol,
 } from "@/lib/modeData";
@@ -51,12 +51,12 @@ export default function MemoryGame({
   // Build symbol lookup prioritizing current roomMode with fallback to all modes
   const symbolMap = useMemo(() => {
     const map = new Map<string, ModeMemorySymbol>();
-    Object.values(MODE_CONTENT).forEach((pack) => {
-      pack.memorySymbols.forEach((sym) => {
+    Object.values(MODE_MEMORY_SYMBOLS).forEach((list) => {
+      list.forEach((sym) => {
         if (!map.has(sym.id)) map.set(sym.id, sym);
       });
     });
-    getModeContent(roomMode).memorySymbols.forEach((sym) => {
+    getModeMemorySymbols(roomMode).forEach((sym) => {
       map.set(sym.id, sym);
     });
     return map;

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Check,
   Flame,
@@ -10,17 +10,27 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import EmbarrassingModeBar from "@/components/EmbarrassingModeBar";
+import ExhaustedDeckCard from "@/components/ExhaustedDeckCard";
 import {
   addCustomTruthOrDare,
   completeTruthOrDareCard,
   drawTruthOrDareCard,
+  hostResetQuestionBucket,
   skipTruthOrDareCard,
 } from "@/lib/gameService";
+import { getTruthDareBasePool, resolveRoomMode } from "@/lib/modeData";
 import {
   playNeonClick,
   playWinFanfare,
   triggerHaptic,
 } from "@/lib/soundEffects";
+import {
+  clearLocalUsedIds,
+  getLocalUsedIds,
+  getQuestionBucketKey,
+  markLocalQuestionUsed,
+} from "@/lib/usedQuestions";
 import type { PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
 
 interface TruthDareGameProps {
@@ -28,6 +38,8 @@ interface TruthDareGameProps {
   room: RoomDoc;
   myRole: PlayerId;
   players: { p1: PlayerDoc | null; p2: PlayerDoc | null };
+  togglingEmbarrassing: boolean;
+  onToggleEmbarrassing: (next: boolean) => void;
 }
 
 export default function TruthDareGame({
@@ -35,6 +47,8 @@ export default function TruthDareGame({
   room,
   myRole,
   players,
+  togglingEmbarrassing,
+  onToggleEmbarrassing,
 }: TruthDareGameProps) {
   const [submitting, setSubmitting] = useState(false);
   const [dragOffsetX, setDragOffsetX] = useState(0);
@@ -46,6 +60,11 @@ export default function TruthDareGame({
   const [addingCustom, setAddingCustom] = useState(false);
   const [customToast, setCustomToast] = useState<string | null>(null);
 
+  const roomMode = resolveRoomMode(room.roomMode);
+  const embarrassingMode = Boolean(room.embarrassingMode);
+  const truthBucket = getQuestionBucketKey(roomMode, embarrassingMode, "truth");
+  const dareBucket = getQuestionBucketKey(roomMode, embarrassingMode, "dare");
+
   const td = room.gameState.truth_dare ?? {
     selectedType: null,
     cardId: null,
@@ -54,13 +73,40 @@ export default function TruthDareGame({
     usedTruthIds: [],
     usedDareIds: [],
     cardStatus: "picking" as const,
+    exhaustedType: null,
     lastActionNote: null,
   };
 
+  // Mark drawn card ID in device localStorage so it won't repeat across rooms/days
+  useEffect(() => {
+    if (td.cardStatus === "revealed" && td.cardId && td.selectedType) {
+      const targetBucket =
+        td.selectedType === "truth" ? truthBucket : dareBucket;
+      markLocalQuestionUsed(targetBucket, td.cardId);
+    }
+  }, [td.cardStatus, td.cardId, td.selectedType, truthBucket, dareBucket]);
+
   const customCards = room.gameState.customTruthDare ?? [];
+  const totalTruths =
+    getTruthDareBasePool(roomMode, embarrassingMode, "truth").length +
+    customCards.filter((c) => c.type === "truth").length;
+  const totalDares =
+    getTruthDareBasePool(roomMode, embarrassingMode, "dare").length +
+    customCards.filter((c) => c.type === "dare").length;
+
+  const remainingTruths = Math.max(
+    0,
+    totalTruths - (room.gameState.usedQuestionIds?.[truthBucket] ?? []).length
+  );
+  const remainingDares = Math.max(
+    0,
+    totalDares - (room.gameState.usedQuestionIds?.[dareBucket] ?? []).length
+  );
+
   const skipsLeft = room.gameState.skipsLeft ?? { p1: 2, p2: 2 };
   const mySkipsLeft = skipsLeft[myRole] ?? 0;
 
+  const isHost = myRole === "p1";
   const isMyTurn = room.currentTurn === myRole;
   const hostName = players.p1?.name || room.hostName || "المضيف";
   const guestName = players.p2?.name || "الضيف";
@@ -73,7 +119,9 @@ export default function TruthDareGame({
     triggerHaptic("tap");
     setSubmitting(true);
     try {
-      await drawTruthOrDareCard(roomCode, myRole, type);
+      const bucket = type === "truth" ? truthBucket : dareBucket;
+      const localUsed = getLocalUsedIds(bucket);
+      await drawTruthOrDareCard(roomCode, myRole, type, localUsed);
     } finally {
       setSubmitting(false);
     }
@@ -104,7 +152,23 @@ export default function TruthDareGame({
     triggerHaptic("tap");
     setSubmitting(true);
     try {
-      await skipTruthOrDareCard(roomCode, myRole);
+      const bucket = td.selectedType === "dare" ? dareBucket : truthBucket;
+      const localUsed = getLocalUsedIds(bucket);
+      await skipTruthOrDareCard(roomCode, myRole, localUsed);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResetExhausted = async () => {
+    if (!isHost || !td.exhaustedType || submitting) return;
+    playNeonClick();
+    triggerHaptic("tap");
+    setSubmitting(true);
+    try {
+      const cat = td.exhaustedType;
+      clearLocalUsedIds(cat === "truth" ? truthBucket : dareBucket);
+      await hostResetQuestionBucket(roomCode, cat);
     } finally {
       setSubmitting(false);
     }
@@ -163,6 +227,13 @@ export default function TruthDareGame({
 
   return (
     <div className="space-y-4">
+      <EmbarrassingModeBar
+        enabled={embarrassingMode}
+        isHost={isHost}
+        busy={togglingEmbarrassing}
+        onToggle={onToggleEmbarrassing}
+      />
+
       {/* Persisted Skips Counter */}
       <div className="grid grid-cols-2 gap-2.5">
         <div className="cyber-card-pink rounded-2xl px-3.5 py-2.5 flex items-center justify-between">
@@ -222,7 +293,7 @@ export default function TruthDareGame({
         }
       >
         {isMyTurn
-          ? "⚡ دورك الآن! اختر بطاقة صراحة أو تحدٍ خفيف"
+          ? "⚡ دورك الآن! اختر بطاقة صراحة أو تحدٍ"
           : `دور ${activePlayerName} الآن...`}
       </div>
 
@@ -239,6 +310,24 @@ export default function TruthDareGame({
         </div>
       )}
 
+      {/* Exhausted Deck Reset Card if truth or dare ran out */}
+      {td.exhaustedType && (
+        <ExhaustedDeckCard
+          title={
+            td.exhaustedType === "truth"
+              ? embarrassingMode
+                ? "بطاقات الصراحة المحرجة جداً"
+                : "بطاقات الصراحة"
+              : embarrassingMode
+                ? "بطاقات التحدي المحرجة جداً"
+                : "بطاقات التحدي"
+          }
+          isHost={isHost}
+          busy={submitting}
+          onReset={handleResetExhausted}
+        />
+      )}
+
       {/* Stage 1: Picking Truth or Dare */}
       {td.cardStatus === "picking" && (
         <div className="space-y-3">
@@ -248,7 +337,7 @@ export default function TruthDareGame({
                 type="button"
                 disabled={submitting}
                 onClick={() => handleDraw("truth")}
-                className="cyber-card rounded-3xl p-6 text-center space-y-3 hover:scale-[1.02] active:scale-[0.97] transition cursor-pointer"
+                className="cyber-card rounded-3xl p-5 text-center space-y-2.5 hover:scale-[1.02] active:scale-[0.97] transition cursor-pointer"
               >
                 <div
                   className="w-14 h-14 mx-auto rounded-2xl border flex items-center justify-center"
@@ -264,10 +353,13 @@ export default function TruthDareGame({
                   className="text-xl font-black text-glow-cyan"
                   style={{ color: "var(--p2)" }}
                 >
-                  صراحة
+                  صراحة {embarrassingMode ? "🔥" : ""}
                 </div>
-                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                  سؤال لطيف وممتع من القلب
+                <p
+                  className="text-[11px] font-bold tabular-nums"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  متبقي {remainingTruths} بدون تكرار
                 </p>
               </button>
 
@@ -275,7 +367,7 @@ export default function TruthDareGame({
                 type="button"
                 disabled={submitting}
                 onClick={() => handleDraw("dare")}
-                className="cyber-card-pink rounded-3xl p-6 text-center space-y-3 hover:scale-[1.02] active:scale-[0.97] transition cursor-pointer"
+                className="cyber-card-pink rounded-3xl p-5 text-center space-y-2.5 hover:scale-[1.02] active:scale-[0.97] transition cursor-pointer"
               >
                 <div
                   className="w-14 h-14 mx-auto rounded-2xl border flex items-center justify-center"
@@ -291,10 +383,13 @@ export default function TruthDareGame({
                   className="text-xl font-black text-glow-pink"
                   style={{ color: "var(--p1)" }}
                 >
-                  تحدّي
+                  تحدّي {embarrassingMode ? "🔥" : ""}
                 </div>
-                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                  مهمة خفيفة ومضحكة فوراً
+                <p
+                  className="text-[11px] font-bold tabular-nums"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  متبقي {remainingDares} بدون تكرار
                 </p>
               </button>
             </div>

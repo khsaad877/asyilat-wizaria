@@ -490,6 +490,32 @@ textarea::placeholder {
   animation: float-up-reaction 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes girls-drift-a {
+  0%, 100% {
+    transform: translateY(0px) translateX(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-12px) translateX(5px) rotate(4deg);
+  }
+}
+
+@keyframes girls-drift-b {
+  0%, 100% {
+    transform: translateY(0px) translateX(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(10px) translateX(-6px) rotate(-4deg);
+  }
+}
+
+.animate-girls-float-a {
+  animation: girls-drift-a 8.5s ease-in-out infinite;
+}
+
+.animate-girls-float-b {
+  animation: girls-drift-b 10.5s ease-in-out infinite;
+}
+
 /* Custom Adaptive Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;

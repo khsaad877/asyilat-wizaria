@@ -31,9 +31,9 @@ export const MODES_LIST: ModeMeta[] = [
     shortTitle: "الكابلز",
     emoji: "💘",
     description: "أسئلة رومانسية، مواقف ثنائية، ذكريات وتفاهم",
-    defaultTheme: "cyberpunk",
-    previewGradient: "linear-gradient(135deg, #FF007F 0%, #00F0FF 100%)",
-    previewAccent: "#FF007F",
+    defaultTheme: "neon_violet",
+    previewGradient: "linear-gradient(135deg, #E879F9 0%, #38BDF8 100%)",
+    previewAccent: "#E879F9",
   },
   {
     id: "guys",
@@ -41,9 +41,9 @@ export const MODES_LIST: ModeMeta[] = [
     shortTitle: "الشباب",
     emoji: "⚡",
     description: "تحديات حماسية، سوالف شباب، كورة وضحك",
-    defaultTheme: "tactical_carbon",
-    previewGradient: "linear-gradient(135deg, #10B981 0%, #38BDF8 100%)",
-    previewAccent: "#10B981",
+    defaultTheme: "arctic_slate",
+    previewGradient: "linear-gradient(135deg, #38BDF8 0%, #818CF8 100%)",
+    previewAccent: "#38BDF8",
   },
   {
     id: "girls",
@@ -51,14 +51,23 @@ export const MODES_LIST: ModeMeta[] = [
     shortTitle: "البنات",
     emoji: "🌸",
     description: "مواقف لطيفة، صداقة، موضة وسفر ومقالب خفيفة",
-    defaultTheme: "pastel_dream",
-    previewGradient: "linear-gradient(135deg, #DB2777 0%, #7C3AED 100%)",
-    previewAccent: "#DB2777",
+    defaultTheme: "mint_blossom",
+    previewGradient: "linear-gradient(135deg, #0D9488 0%, #DB2777 100%)",
+    previewAccent: "#0D9488",
   },
 ];
 
 export const THEMES_BY_MODE: Record<RoomMode, ThemeMeta[]> = {
   couples: [
+    {
+      id: "neon_violet",
+      mode: "couples",
+      nameAr: "بنفسجي متوهج",
+      nameEn: "Neon Violet",
+      isLight: false,
+      swatches: ["#070616", "#E879F9", "#38BDF8"],
+      themeColor: "#070616",
+    },
     {
       id: "cyberpunk",
       mode: "couples",
@@ -77,17 +86,17 @@ export const THEMES_BY_MODE: Record<RoomMode, ThemeMeta[]> = {
       swatches: ["#0B0711", "#F43F5E", "#F5B7A5"],
       themeColor: "#0B0711",
     },
-    {
-      id: "neon_violet",
-      mode: "couples",
-      nameAr: "بنفسجي متوهج",
-      nameEn: "Neon Violet",
-      isLight: false,
-      swatches: ["#070616", "#D946EF", "#38BDF8"],
-      themeColor: "#070616",
-    },
   ],
   guys: [
+    {
+      id: "arctic_slate",
+      mode: "guys",
+      nameAr: "رمادي قطبي",
+      nameEn: "Arctic Slate",
+      isLight: false,
+      swatches: ["#0B111A", "#38BDF8", "#818CF8"],
+      themeColor: "#0B111A",
+    },
     {
       id: "tactical_carbon",
       mode: "guys",
@@ -106,17 +115,17 @@ export const THEMES_BY_MODE: Record<RoomMode, ThemeMeta[]> = {
       swatches: ["#0E0A06", "#F59E0B", "#FB923C"],
       themeColor: "#0E0A06",
     },
-    {
-      id: "arctic_slate",
-      mode: "guys",
-      nameAr: "رمادي قطبي",
-      nameEn: "Arctic Slate",
-      isLight: false,
-      swatches: ["#0B111A", "#38BDF8", "#818CF8"],
-      themeColor: "#0B111A",
-    },
   ],
   girls: [
+    {
+      id: "mint_blossom",
+      mode: "girls",
+      nameAr: "زهر النعناع",
+      nameEn: "Mint Blossom",
+      isLight: true,
+      swatches: ["#F2FBF8", "#DB2777", "#0D9488"],
+      themeColor: "#F2FBF8",
+    },
     {
       id: "pastel_dream",
       mode: "girls",
@@ -134,15 +143,6 @@ export const THEMES_BY_MODE: Record<RoomMode, ThemeMeta[]> = {
       isLight: true,
       swatches: ["#FFF8F3", "#E11D48", "#EA580C"],
       themeColor: "#FFF8F3",
-    },
-    {
-      id: "mint_blossom",
-      mode: "girls",
-      nameAr: "زهر النعناع",
-      nameEn: "Mint Blossom",
-      isLight: true,
-      swatches: ["#F2FBF8", "#DB2777", "#0D9488"],
-      themeColor: "#F2FBF8",
     },
   ],
 };
@@ -167,7 +167,8 @@ export function getDefaultThemeForMode(mode: RoomMode): ThemeId {
   return getModeMeta(mode).defaultTheme;
 }
 
-const THEME_STORAGE_PREFIX = "wizaria_theme_";
+// Bumped to v2 so new default primary themes apply immediately even for returning browsers
+const THEME_STORAGE_PREFIX = "wizaria_theme_v2_";
 const THEME_EVENT_NAME = "wizaria-theme-changed";
 
 export function getStoredThemeForMode(mode: RoomMode): ThemeId {
@@ -198,7 +199,7 @@ export function saveThemeForMode(mode: RoomMode, themeId: ThemeId): void {
 
 export function applyThemeToDocument(themeId: ThemeId): void {
   if (typeof document === "undefined") return;
-  const meta = ALL_THEMES[themeId] ?? ALL_THEMES.cyberpunk;
+  const meta = ALL_THEMES[themeId] ?? ALL_THEMES.neon_violet;
   const html = document.documentElement;
   html.dataset.theme = meta.id;
   html.dataset.scheme = meta.isLight ? "light" : "dark";
@@ -223,9 +224,6 @@ function subscribeThemeStore(onChange: () => void): () => void {
   };
 }
 
-/**
- * React hook that keeps the active theme synced with localStorage & <html data-theme>
- */
 export function useModeTheme(mode: RoomMode): {
   themeId: ThemeId;
   themeMeta: ThemeMeta;
@@ -248,7 +246,7 @@ export function useModeTheme(mode: RoomMode): {
 
   return {
     themeId,
-    themeMeta: ALL_THEMES[themeId] ?? ALL_THEMES.cyberpunk,
+    themeMeta: ALL_THEMES[themeId] ?? ALL_THEMES.neon_violet,
     availableThemes: THEMES_BY_MODE[mode],
     setTheme,
   };

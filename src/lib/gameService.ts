@@ -15,8 +15,15 @@ import {
 } from "firebase/firestore";
 import { getDb } from "./firebase";
 import { createShuffledOrder } from "./couplesData";
-import { getModeContent, resolveRoomMode } from "./modeData";
+import {
+  getIntensityDeck,
+  getModeMemorySymbols,
+  getTruthDareBasePool,
+  resolveRoomMode,
+} from "./modeData";
+import { getQuestionBucketKey } from "./usedQuestions";
 import type {
+  ChatMessageDoc,
   CustomTruthDareItem,
   CustomWyrItem,
   GameMode,
@@ -25,6 +32,7 @@ import type {
   MindMeldGameState,
   PlayerDoc,
   PlayerId,
+  QuestionCategory,
   QuickReactionDoc,
   RoomDoc,
   RoomGameState,
@@ -66,6 +74,22 @@ function getReactionsColRef(roomCode: string) {
   return collection(getDb(), ROOMS_COLLECTION, roomCode, "reactions");
 }
 
+function getMessagesColRef(roomCode: string) {
+  return collection(getDb(), ROOMS_COLLECTION, roomCode, "messages");
+}
+
+function generateFourDigitCode(): string {
+  return String(Math.floor(1000 + Math.random() * 9000));
+}
+
+export function normalizeRoomCode(raw: string): string {
+  const arabicDigits = "٠١٢٣٤٥٦٧٨٩";
+  const converted = raw.replace(/[٠-٩]/g, (ch) =>
+    String(arabicDigits.indexOf(ch))
+  );
+  return converted.replace(/\D/g, "").slice(0, 4);
+}
+
 export function createDefaultTimer(
   durationSec: 15 | 30 = 15,
   enabled = false
@@ -99,23 +123,10 @@ function restartTimerIfEnabled(
   };
 }
 
-function generateFourDigitCode(): string {
-  return String(Math.floor(1000 + Math.random() * 9000));
-}
-
-export function normalizeRoomCode(raw: string): string {
-  // Convert Arabic-Indic digits (٠-٩) to Western digits (0-9) and keep digits only
-  const arabicDigits = "٠١٢٣٤٥٦٧٨٩";
-  const converted = raw.replace(/[٠-٩]/g, (ch) =>
-    String(arabicDigits.indexOf(ch))
-  );
-  return converted.replace(/\D/g, "").slice(0, 4);
-}
-
 export function createShuffledMemoryDeck(
   roomMode: RoomMode = "couples"
 ): MemoryCard[] {
-  const symbols = getModeContent(roomMode).memorySymbols;
+  const symbols = getModeMemorySymbols(roomMode);
   const doubled = [...symbols, ...symbols];
   const order = createShuffledOrder(doubled.length);
   return order.map((symIdx, position) => ({
@@ -140,18 +151,6 @@ function createInitialXOState(
   };
 }
 
-function createInitialSecretVoteState(
-  totalQuestions: number,
-  roundNumber = 1
-): SecretVoteGameState {
-  return {
-    questionIndex: 0,
-    order: createShuffledOrder(totalQuestions),
-    roundNumber,
-    matchScoredForRound: 0,
-  };
-}
-
 function createInitialTruthDareState(): TruthDareGameState {
   return {
     selectedType: null,
@@ -161,6 +160,7 @@ function createInitialTruthDareState(): TruthDareGameState {
     usedTruthIds: [],
     usedDareIds: [],
     cardStatus: "picking",
+    exhaustedType: null,
     lastActionNote: null,
   };
 }
@@ -173,18 +173,6 @@ function createInitialMemoryMeta(): MemoryMetaState {
     memoryScores: { p1: 0, p2: 0 },
     winner: null,
     lastMatchBy: null,
-  };
-}
-
-function createInitialMindMeldState(
-  totalQuestions: number,
-  roundNumber = 1
-): MindMeldGameState {
-  return {
-    questionIndex: 0,
-    order: createShuffledOrder(totalQuestions),
-    roundNumber,
-    awardedForRound: 0,
   };
 }
 
@@ -205,11 +193,62 @@ function checkXOWinner(board: XOCell[]): {
 }
 
 /**
- * Create a new room as Host (p1) with a guaranteed unique 4-digit guestCode and selected roomMode
+ * Picks a random unseen item strictly excluding both Firestore room history and client localStorage history.
+ * Never repeats once exhausted — returns exhausted: true so UI offers the Refresh/Reset Deck button.
  */
+function pickRandomUnseen<T extends { id: string }>(
+  pool: T[],
+  firestoreUsed: string[] = [],
+  clientUsed: string[] = [],
+  priorityIds?: Set<string>
+): { item: T | null; nextFirestoreUsed: string[]; exhausted: boolean } {
+  const combinedUsed = new Set<string>([...firestoreUsed, ...clientUsed]);
+  const remaining = pool.filter((entry) => !combinedUsed.has(entry.id));
+
+  if (remaining.length === 0) {
+    return {
+      item: null,
+      nextFirestoreUsed: Array.from(new Set(firestoreUsed)),
+      exhausted: true,
+    };
+  }
+
+  // Slightly prioritize newly added custom room questions so players enjoy their additions right away
+  let source = remaining;
+  if (priorityIds && priorityIds.size > 0) {
+    const unseenPriority = remaining.filter((entry) => priorityIds.has(entry.id));
+    if (unseenPriority.length > 0 && Math.random() < 0.7) {
+      source = unseenPriority;
+    }
+  }
+
+  const chosen = source[Math.floor(Math.random() * source.length)];
+  const nextFirestoreUsed = firestoreUsed.includes(chosen.id)
+    ? [...firestoreUsed]
+    : [...firestoreUsed, chosen.id];
+
+  return { item: chosen, nextFirestoreUsed, exhausted: false };
+}
+
+function getWyrCombinedPool(
+  roomMode: RoomMode,
+  embarrassingMode: boolean,
+  customList: CustomWyrItem[] = []
+) {
+  const base = getIntensityDeck(roomMode, embarrassingMode).wouldYouRather;
+  return [
+    ...base.map((q) => ({ id: q.id, isCustom: false })),
+    ...customList.map((c) => ({ id: c.id, isCustom: true })),
+  ];
+}
+
+// ============================================================
+// ROOM CREATION, ACCESS, AND SUBSCRIPTIONS
+// ============================================================
 export async function createRoomAsHost(
   hostName: string,
-  roomMode: RoomMode = "couples"
+  roomMode: RoomMode = "couples",
+  embarrassingMode = false
 ): Promise<{ roomCode: string; hostName: string; roomMode: RoomMode }> {
   const cleanName = hostName.trim();
   if (!cleanName) {
@@ -240,6 +279,7 @@ export async function createRoomAsHost(
     updatedAt: ReturnType<typeof serverTimestamp>;
   } = {
     roomMode,
+    embarrassingMode,
     hostName: cleanName,
     guestCode: chosenCode,
     status: "waiting",
@@ -252,28 +292,25 @@ export async function createRoomAsHost(
     },
     gameState: {
       skipsLeft: { p1: 2, p2: 2 },
+      usedQuestionIds: {},
+      resetVersions: {},
     },
     updatedAt: serverTimestamp(),
   };
 
-  const hostPayload = {
+  batch.set(roomRef, roomPayload);
+  batch.set(hostRef, {
     name: cleanName,
     role: "host" as const,
     isReady: true,
     lastAnswer: null,
     joinedAt: serverTimestamp(),
-  };
-
-  batch.set(roomRef, roomPayload);
-  batch.set(hostRef, hostPayload);
+  });
   await batch.commit();
 
   return { roomCode: chosenCode, hostName: cleanName, roomMode };
 }
 
-/**
- * Lightweight preview of a room's mode (used when Guest opens ?room=CODE link)
- */
 export async function getRoomModePreview(
   rawCode: string
 ): Promise<RoomMode | null> {
@@ -289,9 +326,6 @@ export async function getRoomModePreview(
   }
 }
 
-/**
- * Join an existing room as Guest (p2), validating room existence, capacity, and saved session
- */
 export async function joinRoomAsGuest(
   rawCode: string,
   guestName: string,
@@ -369,27 +403,18 @@ export type RoomAccessResult =
   | { status: "authorized"; role: PlayerId; name: string }
   | { status: "can_join_as_guest"; hostName: string };
 
-/**
- * Verify access when loading /room/[code] directly or refreshing the page
- */
 export async function checkRoomAccess(
   rawCode: string,
   savedSession: StoredSession | null
 ): Promise<RoomAccessResult> {
   const code = normalizeRoomCode(rawCode);
   if (code.length !== 4) {
-    return {
-      status: "not_found",
-      message: "رقم الغرفة غير صحيح أو غير موجود",
-    };
+    return { status: "not_found", message: "رقم الغرفة غير صحيح أو غير موجود" };
   }
 
   const roomSnap = await getDoc(getRoomRef(code));
   if (!roomSnap.exists()) {
-    return {
-      status: "not_found",
-      message: "رقم الغرفة غير صحيح أو غير موجود",
-    };
+    return { status: "not_found", message: "رقم الغرفة غير صحيح أو غير موجود" };
   }
 
   const room = roomSnap.data() as RoomDoc;
@@ -407,21 +432,12 @@ export async function checkRoomAccess(
   }
 
   if (room.status === "active") {
-    return {
-      status: "full",
-      message: "الغرفة مكتملة بالفعل",
-    };
+    return { status: "full", message: "الغرفة مكتملة بالفعل" };
   }
 
-  return {
-    status: "can_join_as_guest",
-    hostName: room.hostName,
-  };
+  return { status: "can_join_as_guest", hostName: room.hostName };
 }
 
-/**
- * Realtime listener for the room document
- */
 export function subscribeToRoom(
   roomCode: string,
   onData: (room: RoomDoc | null) => void,
@@ -440,9 +456,6 @@ export function subscribeToRoom(
   );
 }
 
-/**
- * Realtime listener for both players (p1 & p2)
- */
 export function subscribeToPlayers(
   roomCode: string,
   onData: (players: { p1: PlayerDoc | null; p2: PlayerDoc | null }) => void,
@@ -463,24 +476,30 @@ export function subscribeToPlayers(
   );
 }
 
-/**
- * Host selects and opens a game for both players simultaneously
- */
+// ============================================================
+// HOST NAVIGATION, GAME RESET, EMBARRASSING MODE & BUCKET RESET
+// ============================================================
 export async function hostSelectGame(
   roomCode: string,
   mode: Exclude<GameMode, "menu">,
   existingGameState?: RoomGameState,
-  roomMode: RoomMode = "couples"
+  roomMode: RoomMode = "couples",
+  embarrassingMode = false,
+  clientUsedIds: string[] = []
 ): Promise<void> {
   const db = getDb();
   const batch = writeBatch(db);
   const roomRef = getRoomRef(roomCode);
-  const pack = getModeContent(roomMode);
 
   const preservedSkips = existingGameState?.skipsLeft ?? { p1: 2, p2: 2 };
+  const nextUsedMap: Record<string, string[]> = {
+    ...(existingGameState?.usedQuestionIds ?? {}),
+  };
+
   const nextGameState: RoomGameState = {
     ...(existingGameState ?? { skipsLeft: preservedSkips }),
     skipsLeft: preservedSkips,
+    usedQuestionIds: nextUsedMap,
   };
 
   let nextTurn: PlayerId = "p1";
@@ -495,43 +514,97 @@ export async function hostSelectGame(
       break;
     }
     case "who_is_more": {
-      const prevRound = existingGameState?.who_is_more?.roundNumber ?? 0;
-      nextGameState.who_is_more = createInitialSecretVoteState(
-        pack.whoIsMore.length,
-        prevRound + 1
+      const bucketKey = getQuestionBucketKey(
+        roomMode,
+        embarrassingMode,
+        "who_is_more"
       );
+      const pool = getIntensityDeck(roomMode, embarrassingMode).whoIsMore;
+      const picked = pickRandomUnseen(
+        pool,
+        nextUsedMap[bucketKey] ?? [],
+        clientUsedIds
+      );
+      nextUsedMap[bucketKey] = picked.nextFirestoreUsed;
+
+      const prevRound = existingGameState?.who_is_more?.roundNumber ?? 0;
+      nextGameState.who_is_more = {
+        questionIndex: 0,
+        order: [],
+        currentQuestionId: picked.item?.id ?? null,
+        exhausted: picked.exhausted,
+        roundNumber: prevRound + 1,
+        matchScoredForRound: 0,
+      };
       const restartedTimer = restartTimerIfEnabled(existingGameState?.timer);
       if (restartedTimer) nextGameState.timer = restartedTimer;
       break;
     }
     case "would_you_rather": {
-      const prevRound = existingGameState?.would_you_rather?.roundNumber ?? 0;
-      const customWyrCount = existingGameState?.customWouldYouRather?.length ?? 0;
-      nextGameState.would_you_rather = createInitialSecretVoteState(
-        pack.wouldYouRather.length + customWyrCount,
-        prevRound + 1
+      const bucketKey = getQuestionBucketKey(
+        roomMode,
+        embarrassingMode,
+        "would_you_rather"
       );
+      const customList = existingGameState?.customWouldYouRather ?? [];
+      const pool = getWyrCombinedPool(roomMode, embarrassingMode, customList);
+      const customIds = new Set(customList.map((c) => c.id));
+      const picked = pickRandomUnseen(
+        pool,
+        nextUsedMap[bucketKey] ?? [],
+        clientUsedIds,
+        customIds
+      );
+      nextUsedMap[bucketKey] = picked.nextFirestoreUsed;
+
+      const prevRound = existingGameState?.would_you_rather?.roundNumber ?? 0;
+      nextGameState.would_you_rather = {
+        questionIndex: 0,
+        order: [],
+        currentQuestionId: picked.item?.id ?? null,
+        exhausted: picked.exhausted,
+        roundNumber: prevRound + 1,
+        matchScoredForRound: 0,
+      };
       break;
     }
     case "truth_dare": {
-      nextGameState.truth_dare =
-        existingGameState?.truth_dare ?? createInitialTruthDareState();
+      nextGameState.truth_dare = {
+        ...(existingGameState?.truth_dare ?? createInitialTruthDareState()),
+        exhaustedType: null,
+      };
       nextTurn = "p1";
       break;
     }
     case "memory": {
-      // Shuffled ONCE on the Host and saved inside gameState.cards
       nextGameState.cards = createShuffledMemoryDeck(roomMode);
       nextGameState.memoryMeta = createInitialMemoryMeta();
       nextTurn = "p1";
       break;
     }
     case "mind_meld": {
-      const prevRound = existingGameState?.mind_meld?.roundNumber ?? 0;
-      nextGameState.mind_meld = createInitialMindMeldState(
-        pack.mindMeld.length,
-        prevRound + 1
+      const bucketKey = getQuestionBucketKey(
+        roomMode,
+        embarrassingMode,
+        "mind_meld"
       );
+      const pool = getIntensityDeck(roomMode, embarrassingMode).mindMeld;
+      const picked = pickRandomUnseen(
+        pool,
+        nextUsedMap[bucketKey] ?? [],
+        clientUsedIds
+      );
+      nextUsedMap[bucketKey] = picked.nextFirestoreUsed;
+
+      const prevRound = existingGameState?.mind_meld?.roundNumber ?? 0;
+      nextGameState.mind_meld = {
+        questionIndex: 0,
+        order: [],
+        currentQuestionId: picked.item?.id ?? null,
+        exhausted: picked.exhausted,
+        roundNumber: prevRound + 1,
+        awardedForRound: 0,
+      };
       const restartedTimer = restartTimerIfEnabled(existingGameState?.timer);
       if (restartedTimer) nextGameState.timer = restartedTimer;
       break;
@@ -545,7 +618,6 @@ export async function hostSelectGame(
     updatedAt: serverTimestamp(),
   });
 
-  // Reset existing players' secret answers cleanly when switching games
   const p1Ref = getPlayerRef(roomCode, "p1");
   const p2Ref = getPlayerRef(roomCode, "p2");
   const [p1Snap, p2Snap] = await Promise.all([getDoc(p1Ref), getDoc(p2Ref)]);
@@ -555,9 +627,6 @@ export async function hostSelectGame(
   await batch.commit();
 }
 
-/**
- * Host returns both players to the game menu
- */
 export async function hostReturnToMenu(roomCode: string): Promise<void> {
   const db = getDb();
   const batch = writeBatch(db);
@@ -574,78 +643,50 @@ export async function hostReturnToMenu(roomCode: string): Promise<void> {
   await batch.commit();
 }
 
-/**
- * Host restarts the current round / game
- */
 export async function hostResetCurrentGame(
   roomCode: string,
   mode: Exclude<GameMode, "menu">,
   existingGameState: RoomGameState,
-  roomMode: RoomMode = "couples"
+  roomMode: RoomMode = "couples",
+  embarrassingMode = false,
+  clientUsedIds: string[] = []
 ): Promise<void> {
+  if (mode === "who_is_more" || mode === "would_you_rather" || mode === "mind_meld") {
+    await hostSelectGame(
+      roomCode,
+      mode,
+      existingGameState,
+      roomMode,
+      embarrassingMode,
+      clientUsedIds
+    );
+    return;
+  }
+
   const db = getDb();
   const batch = writeBatch(db);
-  const pack = getModeContent(roomMode);
   const nextGameState: RoomGameState = {
     ...existingGameState,
     skipsLeft: existingGameState.skipsLeft ?? { p1: 2, p2: 2 },
   };
   let nextTurn: PlayerId = "p1";
 
-  switch (mode) {
-    case "xo": {
-      const prevStarter = existingGameState.xo?.starter ?? "p1";
-      const nextStarter: PlayerId = prevStarter === "p1" ? "p2" : "p1";
-      nextGameState.xo = createInitialXOState(
-        existingGameState.xo?.xoWins,
-        nextStarter
-      );
-      nextTurn = nextStarter;
-      break;
-    }
-    case "who_is_more": {
-      const nextRound = (existingGameState.who_is_more?.roundNumber ?? 0) + 1;
-      nextGameState.who_is_more = createInitialSecretVoteState(
-        pack.whoIsMore.length,
-        nextRound
-      );
-      const restartedTimer = restartTimerIfEnabled(existingGameState.timer);
-      if (restartedTimer) nextGameState.timer = restartedTimer;
-      break;
-    }
-    case "would_you_rather": {
-      const nextRound =
-        (existingGameState.would_you_rather?.roundNumber ?? 0) + 1;
-      const customWyrCount = existingGameState.customWouldYouRather?.length ?? 0;
-      nextGameState.would_you_rather = createInitialSecretVoteState(
-        pack.wouldYouRather.length + customWyrCount,
-        nextRound
-      );
-      break;
-    }
-    case "truth_dare": {
-      nextGameState.truth_dare = createInitialTruthDareState();
-      nextGameState.skipsLeft = { p1: 2, p2: 2 };
-      nextTurn = "p1";
-      break;
-    }
-    case "memory": {
-      // Shuffled ONCE on the Host and saved inside gameState.cards
-      nextGameState.cards = createShuffledMemoryDeck(roomMode);
-      nextGameState.memoryMeta = createInitialMemoryMeta();
-      nextTurn = "p1";
-      break;
-    }
-    case "mind_meld": {
-      const nextRound = (existingGameState.mind_meld?.roundNumber ?? 0) + 1;
-      nextGameState.mind_meld = createInitialMindMeldState(
-        pack.mindMeld.length,
-        nextRound
-      );
-      const restartedTimer = restartTimerIfEnabled(existingGameState.timer);
-      if (restartedTimer) nextGameState.timer = restartedTimer;
-      break;
-    }
+  if (mode === "xo") {
+    const prevStarter = existingGameState.xo?.starter ?? "p1";
+    const nextStarter: PlayerId = prevStarter === "p1" ? "p2" : "p1";
+    nextGameState.xo = createInitialXOState(
+      existingGameState.xo?.xoWins,
+      nextStarter
+    );
+    nextTurn = nextStarter;
+  } else if (mode === "truth_dare") {
+    nextGameState.truth_dare = createInitialTruthDareState();
+    nextGameState.skipsLeft = { p1: 2, p2: 2 };
+    nextTurn = "p1";
+  } else if (mode === "memory") {
+    nextGameState.cards = createShuffledMemoryDeck(roomMode);
+    nextGameState.memoryMeta = createInitialMemoryMeta();
+    nextTurn = "p1";
   }
 
   const p1Ref = getPlayerRef(roomCode, "p1");
@@ -663,8 +704,269 @@ export async function hostResetCurrentGame(
   await batch.commit();
 }
 
+/**
+ * Toggle "محرجة جداً 🔥" mode in real time for both Host & Guest.
+ * Immediately switches active text game to draw from the newly selected intensity deck!
+ */
+export async function hostToggleEmbarrassingMode(
+  roomCode: string,
+  nextEnabled: boolean,
+  clientUsedIdsForActiveGame: string[] = []
+): Promise<void> {
+  const db = getDb();
+  const roomRef = getRoomRef(roomCode);
+  const p1Ref = getPlayerRef(roomCode, "p1");
+  const p2Ref = getPlayerRef(roomCode, "p2");
+
+  await runTransaction(db, async (tx) => {
+    const [roomSnap, p1Snap, p2Snap] = await Promise.all([
+      tx.get(roomRef),
+      tx.get(p1Ref),
+      tx.get(p2Ref),
+    ]);
+    if (!roomSnap.exists()) return;
+    const room = roomSnap.data() as RoomDoc;
+    const roomMode = resolveRoomMode(room.roomMode);
+    const nextUsedMap: Record<string, string[]> = {
+      ...(room.gameState.usedQuestionIds ?? {}),
+    };
+
+    const updatePayload: Record<string, unknown> = {
+      embarrassingMode: nextEnabled,
+      updatedAt: serverTimestamp(),
+    };
+
+    let shouldClearAnswers = false;
+
+    if (room.mode === "who_is_more") {
+      const bucketKey = getQuestionBucketKey(roomMode, nextEnabled, "who_is_more");
+      const pool = getIntensityDeck(roomMode, nextEnabled).whoIsMore;
+      const picked = pickRandomUnseen(
+        pool,
+        nextUsedMap[bucketKey] ?? [],
+        clientUsedIdsForActiveGame
+      );
+      nextUsedMap[bucketKey] = picked.nextFirestoreUsed;
+      const prevRound = room.gameState.who_is_more?.roundNumber ?? 0;
+
+      updatePayload["gameState.usedQuestionIds"] = nextUsedMap;
+      updatePayload["gameState.who_is_more"] = {
+        questionIndex: 0,
+        order: [],
+        currentQuestionId: picked.item?.id ?? null,
+        exhausted: picked.exhausted,
+        roundNumber: prevRound + 1,
+        matchScoredForRound: 0,
+      };
+      if (room.gameState.timer) {
+        updatePayload["gameState.timer"] = restartTimerIfEnabled(
+          room.gameState.timer
+        );
+      }
+      shouldClearAnswers = true;
+    } else if (room.mode === "would_you_rather") {
+      const bucketKey = getQuestionBucketKey(
+        roomMode,
+        nextEnabled,
+        "would_you_rather"
+      );
+      const customList = room.gameState.customWouldYouRather ?? [];
+      const pool = getWyrCombinedPool(roomMode, nextEnabled, customList);
+      const customIds = new Set(customList.map((c) => c.id));
+      const picked = pickRandomUnseen(
+        pool,
+        nextUsedMap[bucketKey] ?? [],
+        clientUsedIdsForActiveGame,
+        customIds
+      );
+      nextUsedMap[bucketKey] = picked.nextFirestoreUsed;
+      const prevRound = room.gameState.would_you_rather?.roundNumber ?? 0;
+
+      updatePayload["gameState.usedQuestionIds"] = nextUsedMap;
+      updatePayload["gameState.would_you_rather"] = {
+        questionIndex: 0,
+        order: [],
+        currentQuestionId: picked.item?.id ?? null,
+        exhausted: picked.exhausted,
+        roundNumber: prevRound + 1,
+        matchScoredForRound: 0,
+      };
+      shouldClearAnswers = true;
+    } else if (room.mode === "mind_meld") {
+      const bucketKey = getQuestionBucketKey(roomMode, nextEnabled, "mind_meld");
+      const pool = getIntensityDeck(roomMode, nextEnabled).mindMeld;
+      const picked = pickRandomUnseen(
+        pool,
+        nextUsedMap[bucketKey] ?? [],
+        clientUsedIdsForActiveGame
+      );
+      nextUsedMap[bucketKey] = picked.nextFirestoreUsed;
+      const prevRound = room.gameState.mind_meld?.roundNumber ?? 0;
+
+      updatePayload["gameState.usedQuestionIds"] = nextUsedMap;
+      updatePayload["gameState.mind_meld"] = {
+        questionIndex: 0,
+        order: [],
+        currentQuestionId: picked.item?.id ?? null,
+        exhausted: picked.exhausted,
+        roundNumber: prevRound + 1,
+        awardedForRound: 0,
+      };
+      if (room.gameState.timer) {
+        updatePayload["gameState.timer"] = restartTimerIfEnabled(
+          room.gameState.timer
+        );
+      }
+      shouldClearAnswers = true;
+    } else if (room.mode === "truth_dare") {
+      const td = room.gameState.truth_dare ?? createInitialTruthDareState();
+      updatePayload["gameState.truth_dare"] = {
+        ...td,
+        selectedType: null,
+        cardId: null,
+        cardText: null,
+        cardAuthorName: null,
+        cardStatus: "picking",
+        exhaustedType: null,
+        lastActionNote: nextEnabled
+          ? "🔥 تم تفعيل وضع «محرجة جداً»! اسحب بطاقة جديدة الآن"
+          : "✨ تم العودة للأسئلة العادية",
+      };
+    }
+
+    tx.update(roomRef, updatePayload);
+    if (shouldClearAnswers) {
+      if (p1Snap.exists()) tx.update(p1Ref, { lastAnswer: null });
+      if (p2Snap.exists()) tx.update(p2Ref, { lastAnswer: null });
+    }
+  });
+}
+
+/**
+ * Resets a specific exhausted question bucket in BOTH Firestore & triggers localStorage reset on both devices!
+ */
+export async function hostResetQuestionBucket(
+  roomCode: string,
+  category: QuestionCategory
+): Promise<void> {
+  const db = getDb();
+  const roomRef = getRoomRef(roomCode);
+  const p1Ref = getPlayerRef(roomCode, "p1");
+  const p2Ref = getPlayerRef(roomCode, "p2");
+
+  await runTransaction(db, async (tx) => {
+    const [roomSnap, p1Snap, p2Snap] = await Promise.all([
+      tx.get(roomRef),
+      tx.get(p1Ref),
+      tx.get(p2Ref),
+    ]);
+    if (!roomSnap.exists()) return;
+    const room = roomSnap.data() as RoomDoc;
+    const roomMode = resolveRoomMode(room.roomMode);
+    const embarrassingMode = Boolean(room.embarrassingMode);
+    const bucketKey = getQuestionBucketKey(roomMode, embarrassingMode, category);
+
+    const nextUsedMap: Record<string, string[]> = {
+      ...(room.gameState.usedQuestionIds ?? {}),
+      [bucketKey]: [],
+    };
+    const nextResetVersions: Record<string, number> = {
+      ...(room.gameState.resetVersions ?? {}),
+      [bucketKey]: (room.gameState.resetVersions?.[bucketKey] ?? 0) + 1,
+    };
+
+    const updatePayload: Record<string, unknown> = {
+      "gameState.usedQuestionIds": nextUsedMap,
+      "gameState.resetVersions": nextResetVersions,
+      updatedAt: serverTimestamp(),
+    };
+
+    let clearAnswers = false;
+
+    if (category === "who_is_more" && room.mode === "who_is_more") {
+      const pool = getIntensityDeck(roomMode, embarrassingMode).whoIsMore;
+      const picked = pickRandomUnseen(pool, [], []);
+      nextUsedMap[bucketKey] = picked.nextFirestoreUsed;
+      updatePayload["gameState.usedQuestionIds"] = nextUsedMap;
+      updatePayload["gameState.who_is_more"] = {
+        questionIndex: 0,
+        order: [],
+        currentQuestionId: picked.item?.id ?? null,
+        exhausted: false,
+        roundNumber: (room.gameState.who_is_more?.roundNumber ?? 0) + 1,
+        matchScoredForRound: 0,
+      };
+      if (room.gameState.timer) {
+        updatePayload["gameState.timer"] = restartTimerIfEnabled(
+          room.gameState.timer
+        );
+      }
+      clearAnswers = true;
+    } else if (
+      category === "would_you_rather" &&
+      room.mode === "would_you_rather"
+    ) {
+      const customList = room.gameState.customWouldYouRather ?? [];
+      const pool = getWyrCombinedPool(roomMode, embarrassingMode, customList);
+      const picked = pickRandomUnseen(pool, [], []);
+      nextUsedMap[bucketKey] = picked.nextFirestoreUsed;
+      updatePayload["gameState.usedQuestionIds"] = nextUsedMap;
+      updatePayload["gameState.would_you_rather"] = {
+        questionIndex: 0,
+        order: [],
+        currentQuestionId: picked.item?.id ?? null,
+        exhausted: false,
+        roundNumber: (room.gameState.would_you_rather?.roundNumber ?? 0) + 1,
+        matchScoredForRound: 0,
+      };
+      clearAnswers = true;
+    } else if (category === "mind_meld" && room.mode === "mind_meld") {
+      const pool = getIntensityDeck(roomMode, embarrassingMode).mindMeld;
+      const picked = pickRandomUnseen(pool, [], []);
+      nextUsedMap[bucketKey] = picked.nextFirestoreUsed;
+      updatePayload["gameState.usedQuestionIds"] = nextUsedMap;
+      updatePayload["gameState.mind_meld"] = {
+        questionIndex: 0,
+        order: [],
+        currentQuestionId: picked.item?.id ?? null,
+        exhausted: false,
+        roundNumber: (room.gameState.mind_meld?.roundNumber ?? 0) + 1,
+        awardedForRound: 0,
+      };
+      if (room.gameState.timer) {
+        updatePayload["gameState.timer"] = restartTimerIfEnabled(
+          room.gameState.timer
+        );
+      }
+      clearAnswers = true;
+    } else if (category === "truth" || category === "dare") {
+      const td = room.gameState.truth_dare ?? createInitialTruthDareState();
+      updatePayload["gameState.truth_dare"] = {
+        ...td,
+        usedTruthIds: category === "truth" ? [] : td.usedTruthIds,
+        usedDareIds: category === "dare" ? [] : td.usedDareIds,
+        exhaustedType: null,
+        cardStatus: "picking",
+        cardId: null,
+        cardText: null,
+        cardAuthorName: null,
+        lastActionNote:
+          category === "truth"
+            ? "✨ تم تجديد جميع بطاقات الصراحة بنجاح!"
+            : "✨ تم تجديد جميع بطاقات التحدي بنجاح!",
+      };
+    }
+
+    tx.update(roomRef, updatePayload);
+    if (clearAnswers) {
+      if (p1Snap.exists()) tx.update(p1Ref, { lastAnswer: null });
+      if (p2Snap.exists()) tx.update(p2Ref, { lastAnswer: null });
+    }
+  });
+}
+
 // ============================================================
-// GAME 1: XO (Tic-Tac-Toe Neon)
+// GAME 1: XO (Tic-Tac-Toe)
 // ============================================================
 export async function playXOMove(
   roomCode: string,
@@ -746,7 +1048,6 @@ export async function submitSecretVote(
 
     const myData = mySnap.exists() ? (mySnap.data() as PlayerDoc) : null;
     if (myData?.lastAnswer !== null && myData?.lastAnswer !== undefined) {
-      // Already voted this round
       return;
     }
 
@@ -777,7 +1078,8 @@ export async function submitSecretVote(
 
 export async function hostNextSecretVoteRound(
   roomCode: string,
-  mode: "who_is_more" | "would_you_rather"
+  mode: "who_is_more" | "would_you_rather",
+  clientUsedIds: string[] = []
 ): Promise<void> {
   const db = getDb();
   const roomRef = getRoomRef(roomCode);
@@ -794,30 +1096,49 @@ export async function hostNextSecretVoteRound(
     const room = roomSnap.data() as RoomDoc;
     if (room.mode !== mode) return;
 
-    const pack = getModeContent(resolveRoomMode(room.roomMode));
-    const totalCount =
-      mode === "who_is_more"
-        ? pack.whoIsMore.length
-        : pack.wouldYouRather.length +
-          (room.gameState.customWouldYouRather?.length ?? 0);
+    const roomMode = resolveRoomMode(room.roomMode);
+    const embarrassingMode = Boolean(room.embarrassingMode);
+    const bucketKey = getQuestionBucketKey(roomMode, embarrassingMode, mode);
+    const nextUsedMap: Record<string, string[]> = {
+      ...(room.gameState.usedQuestionIds ?? {}),
+    };
 
-    const current =
-      room.gameState[mode] ?? createInitialSecretVoteState(totalCount, 1);
-    let nextIdx = current.questionIndex + 1;
-    let nextOrder = current.order;
+    const current = room.gameState[mode];
+    let picked: {
+      item: { id: string } | null;
+      nextFirestoreUsed: string[];
+      exhausted: boolean;
+    };
 
-    if (nextIdx >= nextOrder.length) {
-      nextIdx = 0;
-      nextOrder = createShuffledOrder(totalCount);
+    if (mode === "who_is_more") {
+      const pool = getIntensityDeck(roomMode, embarrassingMode).whoIsMore;
+      picked = pickRandomUnseen(pool, nextUsedMap[bucketKey] ?? [], clientUsedIds);
+    } else {
+      const customList = room.gameState.customWouldYouRather ?? [];
+      const pool = getWyrCombinedPool(roomMode, embarrassingMode, customList);
+      const customIds = new Set(customList.map((c) => c.id));
+      picked = pickRandomUnseen(
+        pool,
+        nextUsedMap[bucketKey] ?? [],
+        clientUsedIds,
+        customIds
+      );
     }
 
+    nextUsedMap[bucketKey] = picked.nextFirestoreUsed;
+
+    const nextState: SecretVoteGameState = {
+      questionIndex: 0,
+      order: [],
+      currentQuestionId: picked.item?.id ?? null,
+      exhausted: picked.exhausted,
+      roundNumber: (current?.roundNumber ?? 0) + 1,
+      matchScoredForRound: current?.matchScoredForRound ?? 0,
+    };
+
     const updatePayload: Record<string, unknown> = {
-      [`gameState.${mode}`]: {
-        questionIndex: nextIdx,
-        order: nextOrder,
-        roundNumber: current.roundNumber + 1,
-        matchScoredForRound: current.matchScoredForRound,
-      },
+      "gameState.usedQuestionIds": nextUsedMap,
+      [`gameState.${mode}`]: nextState,
       updatedAt: serverTimestamp(),
     };
 
@@ -834,22 +1155,21 @@ export async function hostNextSecretVoteRound(
 }
 
 // ============================================================
-// GAME 4: Truth or Dare (with persisted gameState.skipsLeft & custom cards)
+// GAME 4: Truth or Dare (Non-repeating Firestore + localStorage + Custom)
 // ============================================================
-function pickNextTruthDareCard(
+function pickUnseenTruthDare(
   roomMode: RoomMode,
+  embarrassingMode: boolean,
   type: "truth" | "dare",
-  usedIds: string[],
-  customItems: CustomTruthDareItem[] = [],
-  excludeId?: string | null
+  firestoreUsed: string[],
+  clientUsed: string[],
+  customItems: CustomTruthDareItem[] = []
 ): {
-  id: string;
-  text: string;
-  authorName: string | null;
-  nextUsedIds: string[];
+  item: { id: string; text: string; authorName: string | null } | null;
+  nextFirestoreUsed: string[];
+  exhausted: boolean;
 } {
-  const pack = getModeContent(roomMode);
-  const basePool = (type === "truth" ? pack.truths : pack.dares).map(
+  const basePool = getTruthDareBasePool(roomMode, embarrassingMode, type).map(
     (card) => ({
       id: card.id,
       text: card.text,
@@ -865,39 +1185,17 @@ function pickNextTruthDareCard(
       authorName: item.addedByName,
     }));
 
-  const pool = [...basePool, ...customPool];
+  const combined = [...basePool, ...customPool];
+  const customIds = new Set(customPool.map((c) => c.id));
 
-  // Prioritize unseen custom cards naturally if any exist so players enjoy their additions
-  const unseenCustom = customPool.filter(
-    (card) => !usedIds.includes(card.id) && card.id !== excludeId
-  );
-
-  let available = pool.filter(
-    (card) => !usedIds.includes(card.id) && card.id !== excludeId
-  );
-
-  let nextUsed = [...usedIds];
-  if (available.length === 0) {
-    available = pool.filter((card) => card.id !== excludeId);
-    nextUsed = [];
-  }
-
-  const pickSource =
-    unseenCustom.length > 0 && Math.random() < 0.65 ? unseenCustom : available;
-  const chosen = pickSource[Math.floor(Math.random() * pickSource.length)];
-  nextUsed.push(chosen.id);
-  return {
-    id: chosen.id,
-    text: chosen.text,
-    authorName: chosen.authorName,
-    nextUsedIds: nextUsed,
-  };
+  return pickRandomUnseen(combined, firestoreUsed, clientUsed, customIds);
 }
 
 export async function drawTruthOrDareCard(
   roomCode: string,
   playerId: PlayerId,
-  type: "truth" | "dare"
+  type: "truth" | "dare",
+  clientUsedIds: string[] = []
 ): Promise<void> {
   const db = getDb();
   const roomRef = getRoomRef(roomCode);
@@ -908,29 +1206,58 @@ export async function drawTruthOrDareCard(
     const room = snap.data() as RoomDoc;
     if (room.mode !== "truth_dare" || room.currentTurn !== playerId) return;
 
+    const roomMode = resolveRoomMode(room.roomMode);
+    const embarrassingMode = Boolean(room.embarrassingMode);
+    const bucketKey = getQuestionBucketKey(roomMode, embarrassingMode, type);
+    const nextUsedMap: Record<string, string[]> = {
+      ...(room.gameState.usedQuestionIds ?? {}),
+    };
+
     const td = room.gameState.truth_dare ?? createInitialTruthDareState();
-    const usedList = type === "truth" ? td.usedTruthIds : td.usedDareIds;
-    const picked = pickNextTruthDareCard(
-      resolveRoomMode(room.roomMode),
+    const picked = pickUnseenTruthDare(
+      roomMode,
+      embarrassingMode,
       type,
-      usedList,
-      room.gameState.customTruthDare ?? [],
-      td.cardId
+      nextUsedMap[bucketKey] ?? [],
+      clientUsedIds,
+      room.gameState.customTruthDare ?? []
     );
+
+    if (picked.exhausted || !picked.item) {
+      tx.update(roomRef, {
+        "gameState.truth_dare": {
+          ...td,
+          selectedType: type,
+          exhaustedType: type,
+          cardStatus: "picking",
+          cardId: null,
+          cardText: null,
+          cardAuthorName: null,
+          lastActionNote: null,
+        },
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    nextUsedMap[bucketKey] = picked.nextFirestoreUsed;
 
     const nextTd: TruthDareGameState = {
       ...td,
       selectedType: type,
-      cardId: picked.id,
-      cardText: picked.text,
-      cardAuthorName: picked.authorName,
-      usedTruthIds: type === "truth" ? picked.nextUsedIds : td.usedTruthIds,
-      usedDareIds: type === "dare" ? picked.nextUsedIds : td.usedDareIds,
+      cardId: picked.item.id,
+      cardText: picked.item.text,
+      cardAuthorName: picked.item.authorName,
+      usedTruthIds:
+        type === "truth" ? picked.nextFirestoreUsed : td.usedTruthIds,
+      usedDareIds: type === "dare" ? picked.nextFirestoreUsed : td.usedDareIds,
       cardStatus: "revealed",
+      exhaustedType: null,
       lastActionNote: null,
     };
 
     tx.update(roomRef, {
+      "gameState.usedQuestionIds": nextUsedMap,
       "gameState.truth_dare": nextTd,
       updatedAt: serverTimestamp(),
     });
@@ -969,6 +1296,7 @@ export async function completeTruthOrDareCard(
         cardText: null,
         cardAuthorName: null,
         cardStatus: "picking",
+        exhaustedType: null,
         lastActionNote: "تم التنفيذ بنجاح! (+1 نقطة)",
       },
       updatedAt: serverTimestamp(),
@@ -978,7 +1306,8 @@ export async function completeTruthOrDareCard(
 
 export async function skipTruthOrDareCard(
   roomCode: string,
-  playerId: PlayerId
+  playerId: PlayerId,
+  clientUsedIds: string[] = []
 ): Promise<void> {
   const db = getDb();
   const roomRef = getRoomRef(roomCode);
@@ -995,15 +1324,39 @@ export async function skipTruthOrDareCard(
     if ((skipsLeft[playerId] ?? 0) <= 0) return;
 
     const type = td.selectedType;
-    const usedList = type === "truth" ? td.usedTruthIds : td.usedDareIds;
-    const picked = pickNextTruthDareCard(
-      resolveRoomMode(room.roomMode),
+    const roomMode = resolveRoomMode(room.roomMode);
+    const embarrassingMode = Boolean(room.embarrassingMode);
+    const bucketKey = getQuestionBucketKey(roomMode, embarrassingMode, type);
+    const nextUsedMap: Record<string, string[]> = {
+      ...(room.gameState.usedQuestionIds ?? {}),
+    };
+
+    const picked = pickUnseenTruthDare(
+      roomMode,
+      embarrassingMode,
       type,
-      usedList,
-      room.gameState.customTruthDare ?? [],
-      td.cardId
+      nextUsedMap[bucketKey] ?? [],
+      clientUsedIds,
+      room.gameState.customTruthDare ?? []
     );
 
+    if (picked.exhausted || !picked.item) {
+      tx.update(roomRef, {
+        "gameState.truth_dare": {
+          ...td,
+          exhaustedType: type,
+          cardStatus: "picking",
+          cardId: null,
+          cardText: null,
+          cardAuthorName: null,
+          lastActionNote: null,
+        },
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    nextUsedMap[bucketKey] = picked.nextFirestoreUsed;
     const nextSkips = {
       ...skipsLeft,
       [playerId]: skipsLeft[playerId] - 1,
@@ -1011,16 +1364,19 @@ export async function skipTruthOrDareCard(
 
     const nextTd: TruthDareGameState = {
       ...td,
-      cardId: picked.id,
-      cardText: picked.text,
-      cardAuthorName: picked.authorName,
-      usedTruthIds: type === "truth" ? picked.nextUsedIds : td.usedTruthIds,
-      usedDareIds: type === "dare" ? picked.nextUsedIds : td.usedDareIds,
+      cardId: picked.item.id,
+      cardText: picked.item.text,
+      cardAuthorName: picked.item.authorName,
+      usedTruthIds:
+        type === "truth" ? picked.nextFirestoreUsed : td.usedTruthIds,
+      usedDareIds: type === "dare" ? picked.nextFirestoreUsed : td.usedDareIds,
       cardStatus: "revealed",
+      exhaustedType: null,
       lastActionNote: "تم التخطي وسحب بطاقة بديلة!",
     };
 
     tx.update(roomRef, {
+      "gameState.usedQuestionIds": nextUsedMap,
       "gameState.skipsLeft": nextSkips,
       "gameState.truth_dare": nextTd,
       updatedAt: serverTimestamp(),
@@ -1079,7 +1435,6 @@ export async function flipMemoryCard(
       idx === cardIndex ? { ...card, isFlipped: true } : card
     );
 
-    // First card of the turn
     if (meta.flippedIndices.length === 0) {
       tx.update(roomRef, {
         "gameState.cards": nextCards,
@@ -1093,13 +1448,11 @@ export async function flipMemoryCard(
       return { outcome: "first_card" as const };
     }
 
-    // Second card of the turn
     const firstIndex = meta.flippedIndices[0];
     const firstCard = nextCards[firstIndex];
     const secondCard = nextCards[cardIndex];
 
     if (firstCard.symbolId === secondCard.symbolId) {
-      // Match!
       const matchedCards = nextCards.map((card, idx) =>
         idx === firstIndex || idx === cardIndex
           ? { ...card, isFlipped: true, isMatched: true, matchedBy: playerId }
@@ -1140,7 +1493,6 @@ export async function flipMemoryCard(
       return { outcome: "matched" as const };
     }
 
-    // Mismatch: keep both visible for ~1 second before flipping back
     const nextTurn: PlayerId = playerId === "p1" ? "p2" : "p1";
     tx.update(roomRef, {
       "gameState.cards": nextCards,
@@ -1181,17 +1533,12 @@ export async function resolveMemoryMismatch(
     if (!meta || !meta.isLocked || meta.flippedIndices.length !== 2) return;
 
     const [i1, i2] = indices;
-    if (
-      meta.flippedIndices[0] !== i1 ||
-      meta.flippedIndices[1] !== i2
-    ) {
+    if (meta.flippedIndices[0] !== i1 || meta.flippedIndices[1] !== i2) {
       return;
     }
 
     const nextCards = cards.map((card, idx) =>
-      idx === i1 || idx === i2
-        ? { ...card, isFlipped: false }
-        : card
+      idx === i1 || idx === i2 ? { ...card, isFlipped: false } : card
     );
 
     tx.update(roomRef, {
@@ -1260,7 +1607,10 @@ export async function hostAwardMindMeldMatch(roomCode: string): Promise<void> {
   });
 }
 
-export async function hostNextMindMeldRound(roomCode: string): Promise<void> {
+export async function hostNextMindMeldRound(
+  roomCode: string,
+  clientUsedIds: string[] = []
+): Promise<void> {
   const db = getDb();
   const roomRef = getRoomRef(roomCode);
   const p1Ref = getPlayerRef(roomCode, "p1");
@@ -1276,25 +1626,38 @@ export async function hostNextMindMeldRound(roomCode: string): Promise<void> {
     const room = snap.data() as RoomDoc;
     if (room.mode !== "mind_meld") return;
 
-    const pack = getModeContent(resolveRoomMode(room.roomMode));
-    const current =
-      room.gameState.mind_meld ??
-      createInitialMindMeldState(pack.mindMeld.length, 1);
-    let nextIdx = current.questionIndex + 1;
-    let nextOrder = current.order;
+    const roomMode = resolveRoomMode(room.roomMode);
+    const embarrassingMode = Boolean(room.embarrassingMode);
+    const bucketKey = getQuestionBucketKey(
+      roomMode,
+      embarrassingMode,
+      "mind_meld"
+    );
+    const nextUsedMap: Record<string, string[]> = {
+      ...(room.gameState.usedQuestionIds ?? {}),
+    };
 
-    if (nextIdx >= nextOrder.length) {
-      nextIdx = 0;
-      nextOrder = createShuffledOrder(pack.mindMeld.length);
-    }
+    const pool = getIntensityDeck(roomMode, embarrassingMode).mindMeld;
+    const picked = pickRandomUnseen(
+      pool,
+      nextUsedMap[bucketKey] ?? [],
+      clientUsedIds
+    );
+    nextUsedMap[bucketKey] = picked.nextFirestoreUsed;
+
+    const current = room.gameState.mind_meld;
+    const nextMindState: MindMeldGameState = {
+      questionIndex: 0,
+      order: [],
+      currentQuestionId: picked.item?.id ?? null,
+      exhausted: picked.exhausted,
+      roundNumber: (current?.roundNumber ?? 0) + 1,
+      awardedForRound: current?.awardedForRound ?? 0,
+    };
 
     const updatePayload: Record<string, unknown> = {
-      "gameState.mind_meld": {
-        questionIndex: nextIdx,
-        order: nextOrder,
-        roundNumber: current.roundNumber + 1,
-        awardedForRound: current.awardedForRound,
-      },
+      "gameState.usedQuestionIds": nextUsedMap,
+      "gameState.mind_meld": nextMindState,
       updatedAt: serverTimestamp(),
     };
 
@@ -1311,7 +1674,7 @@ export async function hostNextMindMeldRound(roomCode: string): Promise<void> {
 }
 
 // ============================================================
-// SCOREBOARD RESET (HOST ONLY)
+// SCOREBOARD RESET, TIMER, QUICK REACTIONS
 // ============================================================
 export async function hostResetScores(roomCode: string): Promise<void> {
   const db = getDb();
@@ -1335,9 +1698,6 @@ export async function hostResetScores(roomCode: string): Promise<void> {
   });
 }
 
-// ============================================================
-// SYNCED ROUND TIMER (HOST CONTROLS)
-// ============================================================
 export async function hostUpdateTimer(
   roomCode: string,
   timer: RoundTimerState
@@ -1348,9 +1708,6 @@ export async function hostUpdateTimer(
   });
 }
 
-// ============================================================
-// QUICK REACTIONS (REALTIME FLOATING EMOJIS)
-// ============================================================
 export async function sendQuickReaction(
   roomCode: string,
   emoji: string,
@@ -1382,7 +1739,10 @@ export function subscribeToReactions(
       snapshot.docChanges().forEach((change) => {
         if (change.type === "added") {
           const data = change.doc.data() as Partial<QuickReactionDoc>;
-          if (data.emoji && (data.senderRole === "p1" || data.senderRole === "p2")) {
+          if (
+            data.emoji &&
+            (data.senderRole === "p1" || data.senderRole === "p2")
+          ) {
             onNewReaction({
               id: change.doc.id,
               emoji: data.emoji,
@@ -1400,7 +1760,91 @@ export function subscribeToReactions(
 }
 
 // ============================================================
-// CUSTOM ROOM QUESTIONS & CHALLENGES (TRUTH/DARE & WYR)
+// REALTIME ROOM CHAT (TEXT + COMPRESSED BASE64 VOICE NOTES)
+// ============================================================
+export async function sendChatTextMessage(
+  roomCode: string,
+  senderRole: PlayerId,
+  senderName: string,
+  text: string
+): Promise<void> {
+  const clean = text.trim();
+  if (!clean) return;
+  await addDoc(getMessagesColRef(roomCode), {
+    type: "text",
+    text: clean.slice(0, 500),
+    senderRole,
+    senderName,
+    clientTs: Date.now(),
+    createdAt: serverTimestamp(),
+  });
+}
+
+export async function sendChatAudioMessage(
+  roomCode: string,
+  senderRole: PlayerId,
+  senderName: string,
+  audioDataUrl: string,
+  audioDurationSec: number
+): Promise<void> {
+  if (!audioDataUrl.startsWith("data:audio/")) {
+    throw new Error("صيغة المقطع الصوتي غير مدعومة");
+  }
+  if (audioDataUrl.length > 820_000) {
+    throw new Error("حجم الرسالة الصوتية كبير جداً، حاول تسجيل مقطع أقصر");
+  }
+  await addDoc(getMessagesColRef(roomCode), {
+    type: "audio",
+    audioDataUrl,
+    audioDurationSec: Math.max(1, Math.min(20, Math.round(audioDurationSec))),
+    senderRole,
+    senderName,
+    clientTs: Date.now(),
+    createdAt: serverTimestamp(),
+  });
+}
+
+export function subscribeToChatMessages(
+  roomCode: string,
+  onMessages: (messages: ChatMessageDoc[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const q = query(
+    getMessagesColRef(roomCode),
+    orderBy("clientTs", "desc"),
+    limit(60)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: ChatMessageDoc[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data() as Partial<ChatMessageDoc>;
+        if (
+          (d.type === "text" || d.type === "audio") &&
+          (d.senderRole === "p1" || d.senderRole === "p2")
+        ) {
+          items.push({
+            id: docSnap.id,
+            type: d.type,
+            text: d.text,
+            audioDataUrl: d.audioDataUrl,
+            audioDurationSec: d.audioDurationSec,
+            senderRole: d.senderRole,
+            senderName: d.senderName ?? "",
+            clientTs: typeof d.clientTs === "number" ? d.clientTs : Date.now(),
+          });
+        }
+      });
+      items.sort((a, b) => a.clientTs - b.clientTs);
+      onMessages(items);
+    },
+    (err) => onError?.(err)
+  );
+}
+
+// ============================================================
+// CUSTOM ROOM QUESTIONS & CHALLENGES
 // ============================================================
 export async function addCustomTruthOrDare(
   roomCode: string,
@@ -1429,10 +1873,17 @@ export async function addCustomTruthOrDare(
       addedByName: playerName,
     };
 
-    tx.update(roomRef, {
+    const updatePayload: Record<string, unknown> = {
       "gameState.customTruthDare": [...existing, newItem],
       updatedAt: serverTimestamp(),
-    });
+    };
+
+    // If this Truth/Dare type was exhausted, clear the exhausted flag so the new custom card can be drawn!
+    if (room.gameState.truth_dare?.exhaustedType === type) {
+      updatePayload["gameState.truth_dare.exhaustedType"] = null;
+    }
+
+    tx.update(roomRef, updatePayload);
   });
 }
 
@@ -1464,34 +1915,33 @@ export async function addCustomWouldYouRather(
       addedByName: playerName,
     };
 
-    const pack = getModeContent(resolveRoomMode(room.roomMode));
-    const nextCustomList = [...existing, newItem];
-    const newDeckIndex = pack.wouldYouRather.length + existing.length;
-
     const updatePayload: Record<string, unknown> = {
-      "gameState.customWouldYouRather": nextCustomList,
+      "gameState.customWouldYouRather": [...existing, newItem],
       updatedAt: serverTimestamp(),
     };
 
-    // Inject the newly added custom question right into the upcoming WYR order!
-    const currentWyr = room.gameState.would_you_rather;
-    if (currentWyr) {
-      const nextOrder = [...currentWyr.order];
-      const insertPos = Math.min(
-        currentWyr.questionIndex + 1,
-        nextOrder.length
+    // If WYR was exhausted, immediately show the newly added custom dilemma!
+    if (room.mode === "would_you_rather" && room.gameState.would_you_rather?.exhausted) {
+      const roomMode = resolveRoomMode(room.roomMode);
+      const embarrassingMode = Boolean(room.embarrassingMode);
+      const bucketKey = getQuestionBucketKey(
+        roomMode,
+        embarrassingMode,
+        "would_you_rather"
       );
-      nextOrder.splice(insertPos, 0, newDeckIndex);
-      updatePayload["gameState.would_you_rather.order"] = nextOrder;
+      const nextUsed = [
+        ...(room.gameState.usedQuestionIds?.[bucketKey] ?? []),
+        newItem.id,
+      ];
+      updatePayload[`gameState.usedQuestionIds.${bucketKey}`] = nextUsed;
+      updatePayload["gameState.would_you_rather.currentQuestionId"] = newItem.id;
+      updatePayload["gameState.would_you_rather.exhausted"] = false;
     }
 
     tx.update(roomRef, updatePayload);
   });
 }
 
-/**
- * Helper to touch room status if needed
- */
 export async function updatePlayerReady(
   roomCode: string,
   playerId: PlayerId,

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertOctagon,
@@ -12,7 +12,9 @@ import {
 } from "lucide-react";
 import CyberLogo from "@/components/CyberLogo";
 import GameMenu from "@/components/GameMenu";
+import GirlsBackdrop from "@/components/GirlsBackdrop";
 import QuickReactions from "@/components/QuickReactions";
+import RoomChat from "@/components/RoomChat";
 import RoomHeader from "@/components/RoomHeader";
 import WaitingLobby from "@/components/WaitingLobby";
 import MemoryGame from "@/components/games/MemoryGame";
@@ -29,6 +31,7 @@ import {
   hostResetCurrentGame,
   hostReturnToMenu,
   hostSelectGame,
+  hostToggleEmbarrassingMode,
   joinRoomAsGuest,
   normalizeRoomCode,
   subscribeToPlayers,
@@ -42,10 +45,16 @@ import {
   triggerHaptic,
 } from "@/lib/soundEffects";
 import { useModeTheme } from "@/lib/themes";
+import {
+  getLocalUsedIds,
+  getQuestionBucketKey,
+  syncLocalResetVersion,
+} from "@/lib/usedQuestions";
 import type {
   GameMode,
   PlayerDoc,
   PlayerId,
+  QuestionCategory,
   RoomDoc,
   RoomMode,
 } from "@/lib/types";
@@ -59,6 +68,13 @@ type AccessPhase =
   | { kind: "blocked"; title: string; message: string }
   | { kind: "quick_join"; hostName: string; roomMode: RoomMode }
   | { kind: "authorized"; role: PlayerId; name: string };
+
+function mapGameModeToCategory(mode: GameMode): QuestionCategory | null {
+  if (mode === "who_is_more") return "who_is_more";
+  if (mode === "would_you_rather") return "would_you_rather";
+  if (mode === "mind_meld") return "mind_meld";
+  return null;
+}
 
 export default function RoomClient({ rawCode }: RoomClientProps) {
   const roomCode = normalizeRoomCode(rawCode);
@@ -76,6 +92,11 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
 
   const [busyMode, setBusyMode] = useState<GameMode | null>(null);
   const [hostActionBusy, setHostActionBusy] = useState(false);
+  const [togglingEmbarrassing, setTogglingEmbarrassing] = useState(false);
+
+  // Realtime Room Chat Drawer state
+  const [chatOpen, setChatOpen] = useState(false);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
 
   const prevTurnKeyRef = useRef<string | null>(null);
 
@@ -85,8 +106,19 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
       ? phase.roomMode
       : "couples";
 
+  const embarrassingMode = Boolean(room?.embarrassingMode);
+
   // Automatically applies the room's mode theme to <html> for both Host & Guest
   useModeTheme(activeRoomMode);
+
+  // Sync localStorage reset versions whenever Host refreshes an exhausted category
+  useEffect(() => {
+    const versions = room?.gameState.resetVersions;
+    if (!versions) return;
+    Object.entries(versions).forEach(([bucketKey, ver]) => {
+      syncLocalResetVersion(bucketKey, ver);
+    });
+  }, [room?.gameState.resetVersions]);
 
   // Step 1: Verify room access & restore saved localStorage session on mount / refresh
   useEffect(() => {
@@ -236,6 +268,10 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
     prevTurnKeyRef.current = turnKey;
   }, [phase, room]);
 
+  const handleUnreadChange = useCallback((count: number) => {
+    setUnreadChatCount(count);
+  }, []);
+
   const handleQuickGuestJoin = async (e: React.FormEvent) => {
     e.preventDefault();
     setQuickJoinError(null);
@@ -283,9 +319,47 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
     triggerHaptic("tap");
     setBusyMode(mode);
     try {
-      await hostSelectGame(roomCode, mode, room.gameState, activeRoomMode);
+      const cat = mapGameModeToCategory(mode);
+      const clientUsed = cat
+        ? getLocalUsedIds(
+            getQuestionBucketKey(activeRoomMode, embarrassingMode, cat)
+          )
+        : [];
+      await hostSelectGame(
+        roomCode,
+        mode,
+        room.gameState,
+        activeRoomMode,
+        embarrassingMode,
+        clientUsed
+      );
     } finally {
       setBusyMode(null);
+    }
+  };
+
+  const handleToggleEmbarrassing = async (nextEnabled: boolean) => {
+    if (
+      phase.kind !== "authorized" ||
+      phase.role !== "p1" ||
+      !room ||
+      togglingEmbarrassing
+    ) {
+      return;
+    }
+    playNeonClick();
+    triggerHaptic("tap");
+    setTogglingEmbarrassing(true);
+    try {
+      const cat = mapGameModeToCategory(room.mode);
+      const clientUsed = cat
+        ? getLocalUsedIds(
+            getQuestionBucketKey(activeRoomMode, nextEnabled, cat)
+          )
+        : [];
+      await hostToggleEmbarrassingMode(roomCode, nextEnabled, clientUsed);
+    } finally {
+      setTogglingEmbarrassing(false);
     }
   };
 
@@ -317,11 +391,19 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
     triggerHaptic("tap");
     setHostActionBusy(true);
     try {
+      const cat = mapGameModeToCategory(room.mode);
+      const clientUsed = cat
+        ? getLocalUsedIds(
+            getQuestionBucketKey(activeRoomMode, embarrassingMode, cat)
+          )
+        : [];
       await hostResetCurrentGame(
         roomCode,
         room.mode,
         room.gameState,
-        activeRoomMode
+        activeRoomMode,
+        embarrassingMode,
+        clientUsed
       );
     } finally {
       setHostActionBusy(false);
@@ -331,28 +413,31 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
   // --- LOADING STATE ---
   if (phase.kind === "loading" || (phase.kind === "authorized" && !room)) {
     return (
-      <main className="flex-1 flex flex-col items-center justify-center px-4 py-16 text-center space-y-4">
-        <div
-          className="w-14 h-14 rounded-2xl border-2 animate-spin"
-          style={{
-            borderColor: "var(--p2-border)",
-            borderTopColor: "var(--p1)",
-          }}
-        />
-        <p
-          className="text-sm font-bold"
-          style={{ color: "var(--text-muted)" }}
-        >
-          جاري الاتصال بالغرفة {roomCode || "..."} لحظياً...
-        </p>
-      </main>
+      <>
+        <GirlsBackdrop mode={activeRoomMode} />
+        <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 py-16 text-center space-y-4">
+          <div
+            className="w-14 h-14 rounded-2xl border-2 animate-spin"
+            style={{
+              borderColor: "var(--p2-border)",
+              borderTopColor: "var(--p1)",
+            }}
+          />
+          <p
+            className="text-sm font-bold"
+            style={{ color: "var(--text-muted)" }}
+          >
+            جاري الاتصال بالغرفة {roomCode || "..."} لحظياً...
+          </p>
+        </main>
+      </>
     );
   }
 
   // --- BLOCKED / ERROR STATE ---
   if (phase.kind === "blocked") {
     return (
-      <main className="flex-1 max-w-md mx-auto w-full px-4 py-12 flex flex-col items-center justify-center">
+      <main className="relative z-10 flex-1 max-w-md mx-auto w-full px-4 py-12 flex flex-col items-center justify-center">
         <div className="cyber-card-pink rounded-3xl p-6 w-full text-center space-y-5">
           <div
             className="w-16 h-16 mx-auto rounded-2xl border flex items-center justify-center"
@@ -397,91 +482,94 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
   // --- QUICK JOIN VIA DIRECT INVITE LINK ---
   if (phase.kind === "quick_join") {
     return (
-      <main className="flex-1 max-w-md mx-auto w-full px-4 py-10 flex flex-col justify-center space-y-6">
-        <CyberLogo size="md" showSubtitle={false} mode={phase.roomMode} />
+      <>
+        <GirlsBackdrop mode={phase.roomMode} />
+        <main className="relative z-10 flex-1 max-w-md mx-auto w-full px-4 py-10 flex flex-col justify-center space-y-6">
+          <CyberLogo size="md" showSubtitle={false} mode={phase.roomMode} />
 
-        <form
-          onSubmit={handleQuickGuestJoin}
-          className="cyber-card rounded-3xl p-6 space-y-5"
-        >
-          <div className="text-center space-y-1.5">
-            <div
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-extrabold tabular-nums"
-              style={{
-                background: "var(--accent-soft)",
-                borderColor: "var(--accent-border)",
-                color: "var(--accent)",
-              }}
-            >
-              غرفة رقم {roomCode}
-            </div>
-            <h2
-              className="text-xl font-black"
-              style={{ color: "var(--text-primary)" }}
-            >
-              {phase.hostName} ينتظرك بالداخل! ⚡
-            </h2>
-            <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-              اكتب اسمك للانضمام فوراً كضيف (P2)
-            </p>
-          </div>
-
-          <div className="relative">
-            <UserRound
-              className="w-4 h-4 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-              style={{ color: "var(--p2)" }}
-            />
-            <input
-              type="text"
-              maxLength={24}
-              autoFocus
-              value={quickGuestName}
-              onChange={(e) => setQuickGuestName(e.target.value)}
-              placeholder="اكتب اسمك هنا..."
-              className="w-full pr-10 pl-4 py-3.5 rounded-2xl border font-bold text-base focus:outline-none transition"
-              style={{
-                background: "var(--surface-input)",
-                borderColor: "var(--p2-border)",
-                color: "var(--text-primary)",
-              }}
-            />
-          </div>
-
-          {quickJoinError && (
-            <div
-              className="rounded-xl p-3 border text-xs font-extrabold text-center"
-              style={{
-                background: "var(--p1-soft)",
-                borderColor: "var(--p1-border)",
-                color: "var(--p1)",
-              }}
-            >
-              {quickJoinError}
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={quickJoining}
-            className="w-full py-3.5 px-4 rounded-2xl font-black text-base flex items-center justify-center gap-2 glow-cyan hover:brightness-110 disabled:opacity-60 active:scale-[0.98] transition cursor-pointer"
-            style={{
-              background: "var(--p2)",
-              color: "var(--p2-on)",
-            }}
+          <form
+            onSubmit={handleQuickGuestJoin}
+            className="cyber-card rounded-3xl p-6 space-y-5"
           >
-            <Sparkles className="w-5 h-5" />
-            {quickJoining ? "جاري الدخول..." : "انضمام كضيف الآن"}
-          </button>
+            <div className="text-center space-y-1.5">
+              <div
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-extrabold tabular-nums"
+                style={{
+                  background: "var(--accent-soft)",
+                  borderColor: "var(--accent-border)",
+                  color: "var(--accent)",
+                }}
+              >
+                غرفة رقم {roomCode}
+              </div>
+              <h2
+                className="text-xl font-black"
+                style={{ color: "var(--text-primary)" }}
+              >
+                {phase.hostName} ينتظرك بالداخل! ⚡
+              </h2>
+              <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                اكتب اسمك للانضمام فوراً كضيف (P2)
+              </p>
+            </div>
 
-          <Link
-            href="/"
-            className="block text-center text-xs font-bold transition"
-            style={{ color: "var(--text-muted)" }}
-          >
-            العودة للصفحة الرئيسية
-          </Link>
-        </form>
-      </main>
+            <div className="relative">
+              <UserRound
+                className="w-4 h-4 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                style={{ color: "var(--p2)" }}
+              />
+              <input
+                type="text"
+                maxLength={24}
+                autoFocus
+                value={quickGuestName}
+                onChange={(e) => setQuickGuestName(e.target.value)}
+                placeholder="اكتب اسمك هنا..."
+                className="w-full pr-10 pl-4 py-3.5 rounded-2xl border font-bold text-base focus:outline-none transition"
+                style={{
+                  background: "var(--surface-input)",
+                  borderColor: "var(--p2-border)",
+                  color: "var(--text-primary)",
+                }}
+              />
+            </div>
+
+            {quickJoinError && (
+              <div
+                className="rounded-xl p-3 border text-xs font-extrabold text-center"
+                style={{
+                  background: "var(--p1-soft)",
+                  borderColor: "var(--p1-border)",
+                  color: "var(--p1)",
+                }}
+              >
+                {quickJoinError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={quickJoining}
+              className="w-full py-3.5 px-4 rounded-2xl font-black text-base flex items-center justify-center gap-2 glow-cyan hover:brightness-110 disabled:opacity-60 active:scale-[0.98] transition cursor-pointer"
+              style={{
+                background: "var(--p2)",
+                color: "var(--p2-on)",
+              }}
+            >
+              <Sparkles className="w-5 h-5" />
+              {quickJoining ? "جاري الدخول..." : "انضمام كضيف الآن"}
+            </button>
+
+            <Link
+              href="/"
+              className="block text-center text-xs font-bold transition"
+              style={{ color: "var(--text-muted)" }}
+            >
+              العودة للصفحة الرئيسية
+            </Link>
+          </form>
+        </main>
+      </>
     );
   }
 
@@ -490,151 +578,187 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
   const myRole = phase.role;
   const myName =
     (myRole === "p1" ? players.p1?.name : players.p2?.name) || phase.name;
+  const partnerName =
+    myRole === "p1"
+      ? players.p2?.name || "الضيف"
+      : players.p1?.name || activeRoom.hostName || "المضيف";
   const isHost = myRole === "p1";
   const currentGameMeta = GAMES_CATALOG.find((g) => g.id === activeRoom.mode);
 
   return (
-    <div className="flex-1 flex flex-col min-h-dvh">
-      <RoomHeader
-        roomCode={roomCode}
-        room={activeRoom}
-        myRole={myRole}
-        players={players}
-      />
+    <>
+      <GirlsBackdrop mode={activeRoomMode} />
 
-      {activeRoom.status === "waiting" ? (
-        <main className="flex-1 flex items-center justify-center">
-          <WaitingLobby
-            roomCode={activeRoom.guestCode || roomCode}
-            hostName={players.p1?.name || activeRoom.hostName}
-            roomMode={activeRoomMode}
-          />
-        </main>
-      ) : (
-        <main className="flex-1 w-full max-w-lg mx-auto px-3.5 py-5 pb-24 space-y-4">
-          {/* Active Game Header + HOST-ONLY Controls */}
-          {activeRoom.mode !== "menu" && (
-            <div className="flex items-center justify-between gap-2 pb-1">
-              <div className="min-w-0">
-                <span
-                  className="text-[11px] font-bold"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  اللعبة الجارية
-                </span>
-                <h1
-                  className="text-lg font-black truncate"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  {currentGameMeta?.title ?? "تحدي وزاري"}
-                </h1>
-              </div>
+      <div className="relative z-10 flex-1 flex flex-col min-h-dvh">
+        <RoomHeader
+          roomCode={roomCode}
+          room={activeRoom}
+          myRole={myRole}
+          players={players}
+        />
 
-              {/* Strictly visible ONLY to Host (p1) */}
-              {isHost && (
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    disabled={hostActionBusy}
-                    onClick={handleResetGame}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-extrabold active:scale-95 transition cursor-pointer"
-                    style={{
-                      background: "var(--surface-card)",
-                      borderColor: "var(--accent-border)",
-                      color: "var(--accent)",
-                    }}
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    إعادة الجولة
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={hostActionBusy}
-                    onClick={handleReturnToMenu}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-extrabold active:scale-95 transition cursor-pointer"
-                    style={{
-                      background: "var(--p1-soft)",
-                      borderColor: "var(--p1-border)",
-                      color: "var(--p1)",
-                    }}
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                    القائمة
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Render Menu or Selected Realtime Game */}
-          {activeRoom.mode === "menu" && (
-            <GameMenu
-              isHost={isHost}
+        {activeRoom.status === "waiting" ? (
+          <main className="flex-1 flex items-center justify-center">
+            <WaitingLobby
+              roomCode={activeRoom.guestCode || roomCode}
               hostName={players.p1?.name || activeRoom.hostName}
-              busyMode={busyMode}
-              onSelectGame={handleSelectGame}
+              roomMode={activeRoomMode}
             />
-          )}
+          </main>
+        ) : (
+          <main className="flex-1 w-full max-w-lg mx-auto px-3.5 py-5 pb-24 space-y-4">
+            {/* Active Game Header + HOST-ONLY Controls */}
+            {activeRoom.mode !== "menu" && (
+              <div className="flex items-center justify-between gap-2 pb-1">
+                <div className="min-w-0">
+                  <span
+                    className="text-[11px] font-bold"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    اللعبة الجارية
+                  </span>
+                  <h1
+                    className="text-lg font-black truncate"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {currentGameMeta?.title ?? "تحدي وزاري"}
+                  </h1>
+                </div>
 
-          {activeRoom.mode === "xo" && (
-            <XOGame
-              roomCode={roomCode}
-              room={activeRoom}
-              myRole={myRole}
-              players={players}
-            />
-          )}
+                {/* Strictly visible ONLY to Host (p1) */}
+                {isHost && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={hostActionBusy}
+                      onClick={handleResetGame}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-extrabold active:scale-95 transition cursor-pointer"
+                      style={{
+                        background: "var(--surface-card)",
+                        borderColor: "var(--accent-border)",
+                        color: "var(--accent)",
+                      }}
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      إعادة الجولة
+                    </button>
 
-          {activeRoom.mode === "who_is_more" && (
-            <WhoIsMoreGame
-              roomCode={roomCode}
-              room={activeRoom}
-              myRole={myRole}
-              players={players}
-            />
-          )}
+                    <button
+                      type="button"
+                      disabled={hostActionBusy}
+                      onClick={handleReturnToMenu}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-extrabold active:scale-95 transition cursor-pointer"
+                      style={{
+                        background: "var(--p1-soft)",
+                        borderColor: "var(--p1-border)",
+                        color: "var(--p1)",
+                      }}
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                      القائمة
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
-          {activeRoom.mode === "would_you_rather" && (
-            <WouldYouRatherGame
-              roomCode={roomCode}
-              room={activeRoom}
-              myRole={myRole}
-              players={players}
-            />
-          )}
+            {/* Render Menu or Selected Realtime Game */}
+            {activeRoom.mode === "menu" && (
+              <GameMenu
+                isHost={isHost}
+                hostName={players.p1?.name || activeRoom.hostName}
+                busyMode={busyMode}
+                embarrassingMode={embarrassingMode}
+                togglingEmbarrassing={togglingEmbarrassing}
+                onToggleEmbarrassing={handleToggleEmbarrassing}
+                onSelectGame={handleSelectGame}
+              />
+            )}
 
-          {activeRoom.mode === "truth_dare" && (
-            <TruthDareGame
-              roomCode={roomCode}
-              room={activeRoom}
-              myRole={myRole}
-              players={players}
-            />
-          )}
+            {activeRoom.mode === "xo" && (
+              <XOGame
+                roomCode={roomCode}
+                room={activeRoom}
+                myRole={myRole}
+                players={players}
+              />
+            )}
 
-          {activeRoom.mode === "memory" && (
-            <MemoryGame
-              roomCode={roomCode}
-              room={activeRoom}
-              myRole={myRole}
-              players={players}
-            />
-          )}
+            {activeRoom.mode === "who_is_more" && (
+              <WhoIsMoreGame
+                roomCode={roomCode}
+                room={activeRoom}
+                myRole={myRole}
+                players={players}
+                togglingEmbarrassing={togglingEmbarrassing}
+                onToggleEmbarrassing={handleToggleEmbarrassing}
+              />
+            )}
 
-          {activeRoom.mode === "mind_meld" && (
-            <MindMeldGame
-              roomCode={roomCode}
-              room={activeRoom}
-              myRole={myRole}
-              players={players}
-            />
-          )}
-        </main>
-      )}
+            {activeRoom.mode === "would_you_rather" && (
+              <WouldYouRatherGame
+                roomCode={roomCode}
+                room={activeRoom}
+                myRole={myRole}
+                players={players}
+                togglingEmbarrassing={togglingEmbarrassing}
+                onToggleEmbarrassing={handleToggleEmbarrassing}
+              />
+            )}
 
-      {/* Realtime Floating Quick Reactions Bar */}
-      <QuickReactions roomCode={roomCode} myRole={myRole} myName={myName} />
-    </div>
+            {activeRoom.mode === "truth_dare" && (
+              <TruthDareGame
+                roomCode={roomCode}
+                room={activeRoom}
+                myRole={myRole}
+                players={players}
+                togglingEmbarrassing={togglingEmbarrassing}
+                onToggleEmbarrassing={handleToggleEmbarrassing}
+              />
+            )}
+
+            {activeRoom.mode === "memory" && (
+              <MemoryGame
+                roomCode={roomCode}
+                room={activeRoom}
+                myRole={myRole}
+                players={players}
+              />
+            )}
+
+            {activeRoom.mode === "mind_meld" && (
+              <MindMeldGame
+                roomCode={roomCode}
+                room={activeRoom}
+                myRole={myRole}
+                players={players}
+                togglingEmbarrassing={togglingEmbarrassing}
+                onToggleEmbarrassing={handleToggleEmbarrassing}
+              />
+            )}
+          </main>
+        )}
+
+        {/* Bottom Dock: Quick Reactions + Live Chat Button */}
+        <QuickReactions
+          roomCode={roomCode}
+          myRole={myRole}
+          myName={myName}
+          unreadChatCount={unreadChatCount}
+          onOpenChat={() => setChatOpen(true)}
+        />
+
+        {/* Realtime Text + Voice Note Chat Drawer */}
+        <RoomChat
+          roomCode={roomCode}
+          myRole={myRole}
+          myName={myName}
+          partnerName={partnerName}
+          isOpen={chatOpen}
+          onClose={() => setChatOpen(false)}
+          onUnreadChange={handleUnreadChange}
+        />
+      </div>
+    </>
   );
 }
