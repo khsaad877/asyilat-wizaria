@@ -13,8 +13,16 @@ async function RoomResolver({
 function RoomFallback() {
   return (
     <main className="flex-1 flex flex-col items-center justify-center px-4 py-16 text-center space-y-4">
-      <div className="w-14 h-14 rounded-2xl border-2 border-[#00F0FF]/50 border-t-[#FF007F] animate-spin shadow-[0_0_24px_rgba(0,240,255,0.28)]" />
-      <p className="text-sm font-bold text-[#98A2C3]">جاري تجهيز الغرفة...</p>
+      <div
+        className="w-14 h-14 rounded-2xl border-2 animate-spin"
+        style={{
+          borderColor: "var(--p2-border)",
+          borderTopColor: "var(--p1)",
+        }}
+      />
+      <p className="text-sm font-bold" style={{ color: "var(--text-muted)" }}>
+        جاري تجهيز الغرفة...
+      </p>
     </main>
   );
 }

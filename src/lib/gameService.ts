@@ -14,15 +14,8 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 import { getDb } from "./firebase";
-import {
-  DARE_CARDS,
-  MEMORY_SYMBOLS,
-  MIND_MELD_QUESTIONS,
-  TRUTH_CARDS,
-  WHO_IS_MORE_QUESTIONS,
-  WOULD_YOU_RATHER_QUESTIONS,
-  createShuffledOrder,
-} from "./couplesData";
+import { createShuffledOrder } from "./couplesData";
+import { getModeContent, resolveRoomMode } from "./modeData";
 import type {
   CustomTruthDareItem,
   CustomWyrItem,
@@ -35,6 +28,7 @@ import type {
   QuickReactionDoc,
   RoomDoc,
   RoomGameState,
+  RoomMode,
   RoundTimerState,
   SecretVoteGameState,
   StoredSession,
@@ -118,8 +112,11 @@ export function normalizeRoomCode(raw: string): string {
   return converted.replace(/\D/g, "").slice(0, 4);
 }
 
-export function createShuffledMemoryDeck(): MemoryCard[] {
-  const doubled = [...MEMORY_SYMBOLS, ...MEMORY_SYMBOLS];
+export function createShuffledMemoryDeck(
+  roomMode: RoomMode = "couples"
+): MemoryCard[] {
+  const symbols = getModeContent(roomMode).memorySymbols;
+  const doubled = [...symbols, ...symbols];
   const order = createShuffledOrder(doubled.length);
   return order.map((symIdx, position) => ({
     id: position,
@@ -179,10 +176,13 @@ function createInitialMemoryMeta(): MemoryMetaState {
   };
 }
 
-function createInitialMindMeldState(roundNumber = 1): MindMeldGameState {
+function createInitialMindMeldState(
+  totalQuestions: number,
+  roundNumber = 1
+): MindMeldGameState {
   return {
     questionIndex: 0,
-    order: createShuffledOrder(MIND_MELD_QUESTIONS.length),
+    order: createShuffledOrder(totalQuestions),
     roundNumber,
     awardedForRound: 0,
   };
@@ -205,11 +205,12 @@ function checkXOWinner(board: XOCell[]): {
 }
 
 /**
- * Create a new room as Host (p1) with a guaranteed unique 4-digit guestCode
+ * Create a new room as Host (p1) with a guaranteed unique 4-digit guestCode and selected roomMode
  */
 export async function createRoomAsHost(
-  hostName: string
-): Promise<{ roomCode: string; hostName: string }> {
+  hostName: string,
+  roomMode: RoomMode = "couples"
+): Promise<{ roomCode: string; hostName: string; roomMode: RoomMode }> {
   const cleanName = hostName.trim();
   if (!cleanName) {
     throw new Error("يرجى إدخال اسم المضيف أولاً");
@@ -238,6 +239,7 @@ export async function createRoomAsHost(
   const roomPayload: Omit<RoomDoc, "updatedAt"> & {
     updatedAt: ReturnType<typeof serverTimestamp>;
   } = {
+    roomMode,
     hostName: cleanName,
     guestCode: chosenCode,
     status: "waiting",
@@ -266,7 +268,25 @@ export async function createRoomAsHost(
   batch.set(hostRef, hostPayload);
   await batch.commit();
 
-  return { roomCode: chosenCode, hostName: cleanName };
+  return { roomCode: chosenCode, hostName: cleanName, roomMode };
+}
+
+/**
+ * Lightweight preview of a room's mode (used when Guest opens ?room=CODE link)
+ */
+export async function getRoomModePreview(
+  rawCode: string
+): Promise<RoomMode | null> {
+  const code = normalizeRoomCode(rawCode);
+  if (code.length !== 4) return null;
+  try {
+    const snap = await getDoc(getRoomRef(code));
+    if (!snap.exists()) return null;
+    const data = snap.data() as RoomDoc;
+    return resolveRoomMode(data.roomMode);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -449,11 +469,13 @@ export function subscribeToPlayers(
 export async function hostSelectGame(
   roomCode: string,
   mode: Exclude<GameMode, "menu">,
-  existingGameState?: RoomGameState
+  existingGameState?: RoomGameState,
+  roomMode: RoomMode = "couples"
 ): Promise<void> {
   const db = getDb();
   const batch = writeBatch(db);
   const roomRef = getRoomRef(roomCode);
+  const pack = getModeContent(roomMode);
 
   const preservedSkips = existingGameState?.skipsLeft ?? { p1: 2, p2: 2 };
   const nextGameState: RoomGameState = {
@@ -475,7 +497,7 @@ export async function hostSelectGame(
     case "who_is_more": {
       const prevRound = existingGameState?.who_is_more?.roundNumber ?? 0;
       nextGameState.who_is_more = createInitialSecretVoteState(
-        WHO_IS_MORE_QUESTIONS.length,
+        pack.whoIsMore.length,
         prevRound + 1
       );
       const restartedTimer = restartTimerIfEnabled(existingGameState?.timer);
@@ -486,7 +508,7 @@ export async function hostSelectGame(
       const prevRound = existingGameState?.would_you_rather?.roundNumber ?? 0;
       const customWyrCount = existingGameState?.customWouldYouRather?.length ?? 0;
       nextGameState.would_you_rather = createInitialSecretVoteState(
-        WOULD_YOU_RATHER_QUESTIONS.length + customWyrCount,
+        pack.wouldYouRather.length + customWyrCount,
         prevRound + 1
       );
       break;
@@ -499,14 +521,17 @@ export async function hostSelectGame(
     }
     case "memory": {
       // Shuffled ONCE on the Host and saved inside gameState.cards
-      nextGameState.cards = createShuffledMemoryDeck();
+      nextGameState.cards = createShuffledMemoryDeck(roomMode);
       nextGameState.memoryMeta = createInitialMemoryMeta();
       nextTurn = "p1";
       break;
     }
     case "mind_meld": {
       const prevRound = existingGameState?.mind_meld?.roundNumber ?? 0;
-      nextGameState.mind_meld = createInitialMindMeldState(prevRound + 1);
+      nextGameState.mind_meld = createInitialMindMeldState(
+        pack.mindMeld.length,
+        prevRound + 1
+      );
       const restartedTimer = restartTimerIfEnabled(existingGameState?.timer);
       if (restartedTimer) nextGameState.timer = restartedTimer;
       break;
@@ -555,10 +580,12 @@ export async function hostReturnToMenu(roomCode: string): Promise<void> {
 export async function hostResetCurrentGame(
   roomCode: string,
   mode: Exclude<GameMode, "menu">,
-  existingGameState: RoomGameState
+  existingGameState: RoomGameState,
+  roomMode: RoomMode = "couples"
 ): Promise<void> {
   const db = getDb();
   const batch = writeBatch(db);
+  const pack = getModeContent(roomMode);
   const nextGameState: RoomGameState = {
     ...existingGameState,
     skipsLeft: existingGameState.skipsLeft ?? { p1: 2, p2: 2 },
@@ -579,7 +606,7 @@ export async function hostResetCurrentGame(
     case "who_is_more": {
       const nextRound = (existingGameState.who_is_more?.roundNumber ?? 0) + 1;
       nextGameState.who_is_more = createInitialSecretVoteState(
-        WHO_IS_MORE_QUESTIONS.length,
+        pack.whoIsMore.length,
         nextRound
       );
       const restartedTimer = restartTimerIfEnabled(existingGameState.timer);
@@ -591,7 +618,7 @@ export async function hostResetCurrentGame(
         (existingGameState.would_you_rather?.roundNumber ?? 0) + 1;
       const customWyrCount = existingGameState.customWouldYouRather?.length ?? 0;
       nextGameState.would_you_rather = createInitialSecretVoteState(
-        WOULD_YOU_RATHER_QUESTIONS.length + customWyrCount,
+        pack.wouldYouRather.length + customWyrCount,
         nextRound
       );
       break;
@@ -604,14 +631,17 @@ export async function hostResetCurrentGame(
     }
     case "memory": {
       // Shuffled ONCE on the Host and saved inside gameState.cards
-      nextGameState.cards = createShuffledMemoryDeck();
+      nextGameState.cards = createShuffledMemoryDeck(roomMode);
       nextGameState.memoryMeta = createInitialMemoryMeta();
       nextTurn = "p1";
       break;
     }
     case "mind_meld": {
       const nextRound = (existingGameState.mind_meld?.roundNumber ?? 0) + 1;
-      nextGameState.mind_meld = createInitialMindMeldState(nextRound);
+      nextGameState.mind_meld = createInitialMindMeldState(
+        pack.mindMeld.length,
+        nextRound
+      );
       const restartedTimer = restartTimerIfEnabled(existingGameState.timer);
       if (restartedTimer) nextGameState.timer = restartedTimer;
       break;
@@ -764,10 +794,11 @@ export async function hostNextSecretVoteRound(
     const room = roomSnap.data() as RoomDoc;
     if (room.mode !== mode) return;
 
+    const pack = getModeContent(resolveRoomMode(room.roomMode));
     const totalCount =
       mode === "who_is_more"
-        ? WHO_IS_MORE_QUESTIONS.length
-        : WOULD_YOU_RATHER_QUESTIONS.length +
+        ? pack.whoIsMore.length
+        : pack.wouldYouRather.length +
           (room.gameState.customWouldYouRather?.length ?? 0);
 
     const current =
@@ -806,6 +837,7 @@ export async function hostNextSecretVoteRound(
 // GAME 4: Truth or Dare (with persisted gameState.skipsLeft & custom cards)
 // ============================================================
 function pickNextTruthDareCard(
+  roomMode: RoomMode,
   type: "truth" | "dare",
   usedIds: string[],
   customItems: CustomTruthDareItem[] = [],
@@ -816,7 +848,8 @@ function pickNextTruthDareCard(
   authorName: string | null;
   nextUsedIds: string[];
 } {
-  const basePool = (type === "truth" ? TRUTH_CARDS : DARE_CARDS).map(
+  const pack = getModeContent(roomMode);
+  const basePool = (type === "truth" ? pack.truths : pack.dares).map(
     (card) => ({
       id: card.id,
       text: card.text,
@@ -878,6 +911,7 @@ export async function drawTruthOrDareCard(
     const td = room.gameState.truth_dare ?? createInitialTruthDareState();
     const usedList = type === "truth" ? td.usedTruthIds : td.usedDareIds;
     const picked = pickNextTruthDareCard(
+      resolveRoomMode(room.roomMode),
       type,
       usedList,
       room.gameState.customTruthDare ?? [],
@@ -963,6 +997,7 @@ export async function skipTruthOrDareCard(
     const type = td.selectedType;
     const usedList = type === "truth" ? td.usedTruthIds : td.usedDareIds;
     const picked = pickNextTruthDareCard(
+      resolveRoomMode(room.roomMode),
       type,
       usedList,
       room.gameState.customTruthDare ?? [],
@@ -1241,14 +1276,16 @@ export async function hostNextMindMeldRound(roomCode: string): Promise<void> {
     const room = snap.data() as RoomDoc;
     if (room.mode !== "mind_meld") return;
 
+    const pack = getModeContent(resolveRoomMode(room.roomMode));
     const current =
-      room.gameState.mind_meld ?? createInitialMindMeldState(1);
+      room.gameState.mind_meld ??
+      createInitialMindMeldState(pack.mindMeld.length, 1);
     let nextIdx = current.questionIndex + 1;
     let nextOrder = current.order;
 
     if (nextIdx >= nextOrder.length) {
       nextIdx = 0;
-      nextOrder = createShuffledOrder(MIND_MELD_QUESTIONS.length);
+      nextOrder = createShuffledOrder(pack.mindMeld.length);
     }
 
     const updatePayload: Record<string, unknown> = {
@@ -1427,8 +1464,9 @@ export async function addCustomWouldYouRather(
       addedByName: playerName,
     };
 
+    const pack = getModeContent(resolveRoomMode(room.roomMode));
     const nextCustomList = [...existing, newItem];
-    const newDeckIndex = WOULD_YOU_RATHER_QUESTIONS.length + existing.length;
+    const newDeckIndex = pack.wouldYouRather.length + existing.length;
 
     const updatePayload: Record<string, unknown> = {
       "gameState.customWouldYouRather": nextCustomList,

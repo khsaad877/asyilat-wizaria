@@ -10,8 +10,8 @@ import {
   Sparkles,
 } from "lucide-react";
 import RoundTimer from "@/components/RoundTimer";
-import { WHO_IS_MORE_QUESTIONS } from "@/lib/couplesData";
 import { hostNextSecretVoteRound, submitSecretVote } from "@/lib/gameService";
+import { getModeContent, resolveRoomMode } from "@/lib/modeData";
 import {
   playNeonClick,
   playWinFanfare,
@@ -34,11 +34,11 @@ export default function WhoIsMoreGame({
 }: WhoIsMoreGameProps) {
   const [submitting, setSubmitting] = useState(false);
 
+  const questions = getModeContent(resolveRoomMode(room.roomMode)).whoIsMore;
   const state = room.gameState.who_is_more;
-  const order = state?.order ?? WHO_IS_MORE_QUESTIONS.map((_, i) => i);
+  const order = state?.order ?? questions.map((_, i) => i);
   const questionIdx = order[state?.questionIndex ?? 0] ?? 0;
-  const questionText =
-    WHO_IS_MORE_QUESTIONS[questionIdx] ?? WHO_IS_MORE_QUESTIONS[0];
+  const questionText = questions[questionIdx] ?? questions[0];
 
   const isHost = myRole === "p1";
   const hostName = players.p1?.name || room.hostName || "المضيف";
@@ -96,7 +96,6 @@ export default function WhoIsMoreGame({
 
   return (
     <div className="space-y-4">
-      {/* Synced Optional Round Timer (15s / 30s) */}
       <RoundTimer
         roomCode={roomCode}
         isHost={isHost}
@@ -106,17 +105,33 @@ export default function WhoIsMoreGame({
 
       {/* Question Card */}
       <div className="cyber-card rounded-3xl p-6 text-center space-y-3 relative overflow-hidden">
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#00F0FF]/15 border border-[#00F0FF]/40 text-[#00F0FF] text-xs font-extrabold">
+        <div
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-extrabold"
+          style={{
+            background: "var(--p2-soft)",
+            borderColor: "var(--p2-border)",
+            color: "var(--p2)",
+          }}
+        >
           <Sparkles className="w-3.5 h-3.5" />
           مين أكثر؟ • سؤال {(state?.questionIndex ?? 0) + 1} من{" "}
-          {WHO_IS_MORE_QUESTIONS.length}
+          {questions.length}
         </div>
-        <h3 className="text-xl sm:text-2xl font-black text-white leading-relaxed">
+        <h3
+          className="text-xl sm:text-2xl font-black leading-relaxed"
+          style={{ color: "var(--text-primary)" }}
+        >
           {questionText}
         </h3>
         {!bothRevealed && (
-          <p className="inline-flex items-center gap-1.5 text-xs text-[#98A2C3]">
-            <EyeOff className="w-3.5 h-3.5 text-[#FCEE0A]" />
+          <p
+            className="inline-flex items-center gap-1.5 text-xs"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <EyeOff
+              className="w-3.5 h-3.5"
+              style={{ color: "var(--accent)" }}
+            />
             التصويت سري — لا تظهر الإجابات إلا بعد اختياركما معاً
           </p>
         )}
@@ -128,7 +143,14 @@ export default function WhoIsMoreGame({
           {myAnswer === null ? (
             <>
               {otherAnswered && (
-                <div className="text-center text-xs font-extrabold text-[#FCEE0A] bg-[#FCEE0A]/10 border border-[#FCEE0A]/35 rounded-xl py-2 px-3 animate-pulse">
+                <div
+                  className="text-center text-xs font-extrabold border rounded-xl py-2 px-3 animate-pulse"
+                  style={{
+                    background: "var(--accent-soft)",
+                    borderColor: "var(--accent-border)",
+                    color: "var(--accent)",
+                  }}
+                >
                   الطرف الآخر سجّل تصويته سراً 🔒 — حان دورك!
                 </div>
               )}
@@ -137,10 +159,18 @@ export default function WhoIsMoreGame({
                   type="button"
                   disabled={submitting}
                   onClick={() => handleVote("p1")}
-                  className="cyber-card-pink rounded-2xl p-5 text-center space-y-2 hover:bg-[#FF007F]/15 active:scale-[0.97] transition cursor-pointer"
+                  className="cyber-card-pink rounded-2xl p-5 text-center space-y-2 hover:scale-[1.02] active:scale-[0.97] transition cursor-pointer"
                 >
-                  <div className="text-xs font-bold text-[#FF007F]">المضيف</div>
-                  <div className="text-lg font-black text-white truncate">
+                  <div
+                    className="text-xs font-bold"
+                    style={{ color: "var(--p1)" }}
+                  >
+                    المضيف
+                  </div>
+                  <div
+                    className="text-lg font-black truncate"
+                    style={{ color: "var(--text-primary)" }}
+                  >
                     {hostName}
                   </div>
                 </button>
@@ -149,10 +179,18 @@ export default function WhoIsMoreGame({
                   type="button"
                   disabled={submitting}
                   onClick={() => handleVote("p2")}
-                  className="cyber-card rounded-2xl p-5 text-center space-y-2 hover:bg-[#00F0FF]/15 active:scale-[0.97] transition cursor-pointer"
+                  className="cyber-card rounded-2xl p-5 text-center space-y-2 hover:scale-[1.02] active:scale-[0.97] transition cursor-pointer"
                 >
-                  <div className="text-xs font-bold text-[#00F0FF]">الضيف</div>
-                  <div className="text-lg font-black text-white truncate">
+                  <div
+                    className="text-xs font-bold"
+                    style={{ color: "var(--p2)" }}
+                  >
+                    الضيف
+                  </div>
+                  <div
+                    className="text-lg font-black truncate"
+                    style={{ color: "var(--text-primary)" }}
+                  >
                     {guestName}
                   </div>
                 </button>
@@ -160,13 +198,23 @@ export default function WhoIsMoreGame({
             </>
           ) : (
             <div className="cyber-card-yellow rounded-2xl p-5 text-center space-y-2">
-              <div className="w-11 h-11 mx-auto rounded-2xl bg-[#FCEE0A]/15 border border-[#FCEE0A]/50 flex items-center justify-center text-[#FCEE0A]">
+              <div
+                className="w-11 h-11 mx-auto rounded-2xl border flex items-center justify-center"
+                style={{
+                  background: "var(--accent-soft)",
+                  borderColor: "var(--accent-border)",
+                  color: "var(--accent)",
+                }}
+              >
                 <Lock className="w-5 h-5" />
               </div>
-              <div className="text-base font-black text-white">
+              <div
+                className="text-base font-black"
+                style={{ color: "var(--text-primary)" }}
+              >
                 تم حفظ اختيارك سراً ({formatChoiceLabel(myAnswer)})
               </div>
-              <p className="text-xs text-[#98A2C3]">
+              <p className="text-xs" style={{ color: "var(--text-muted)" }}>
                 بانتظار الطرف الآخر يختار عشان تنكشف النتيجة معاً...
               </p>
             </div>
@@ -174,15 +222,26 @@ export default function WhoIsMoreGame({
         </div>
       )}
 
-      {/* Reveal Result Area (ONLY when BOTH players have answered) */}
+      {/* Reveal Result Area */}
       {bothRevealed && (
         <div className="space-y-3">
           <div
             className={`rounded-2xl p-4 text-center border font-black ${
-              isMatched
-                ? "bg-[#FCEE0A]/15 border-[#FCEE0A]/65 text-[#FCEE0A] glow-yellow"
-                : "bg-[#FF007F]/12 border-[#FF007F]/45 text-[#FF007F]"
+              isMatched ? "glow-yellow" : ""
             }`}
+            style={
+              isMatched
+                ? {
+                    background: "var(--accent-soft)",
+                    borderColor: "var(--accent-border)",
+                    color: "var(--accent)",
+                  }
+                : {
+                    background: "var(--p1-soft)",
+                    borderColor: "var(--p1-border)",
+                    color: "var(--p1)",
+                  }
+            }
           >
             {isMatched ? (
               <div className="flex items-center justify-center gap-2 text-lg">
@@ -198,21 +257,39 @@ export default function WhoIsMoreGame({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="cyber-card-pink rounded-2xl p-4 text-center space-y-1.5">
-              <div className="text-[11px] font-bold text-[#FF007F]">
+              <div
+                className="text-[11px] font-bold"
+                style={{ color: "var(--p1)" }}
+              >
                 اختيار {hostName}
               </div>
-              <div className="inline-flex items-center gap-1.5 text-lg font-black text-white">
-                <CheckCircle2 className="w-4 h-4 text-[#FF007F]" />
+              <div
+                className="inline-flex items-center gap-1.5 text-lg font-black"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <CheckCircle2
+                  className="w-4 h-4"
+                  style={{ color: "var(--p1)" }}
+                />
                 {formatChoiceLabel(p1Answer)}
               </div>
             </div>
 
             <div className="cyber-card rounded-2xl p-4 text-center space-y-1.5">
-              <div className="text-[11px] font-bold text-[#00F0FF]">
+              <div
+                className="text-[11px] font-bold"
+                style={{ color: "var(--p2)" }}
+              >
                 اختيار {guestName}
               </div>
-              <div className="inline-flex items-center gap-1.5 text-lg font-black text-white">
-                <CheckCircle2 className="w-4 h-4 text-[#00F0FF]" />
+              <div
+                className="inline-flex items-center gap-1.5 text-lg font-black"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <CheckCircle2
+                  className="w-4 h-4"
+                  style={{ color: "var(--p2)" }}
+                />
                 {formatChoiceLabel(p2Answer)}
               </div>
             </div>
@@ -223,13 +300,20 @@ export default function WhoIsMoreGame({
               type="button"
               disabled={submitting}
               onClick={handleNext}
-              className="w-full py-3.5 px-4 rounded-2xl bg-[#00F0FF] text-[#06060E] font-black text-base flex items-center justify-center gap-2 glow-cyan hover:brightness-110 active:scale-[0.98] transition cursor-pointer"
+              className="w-full py-3.5 px-4 rounded-2xl font-black text-base flex items-center justify-center gap-2 glow-cyan hover:brightness-110 active:scale-[0.98] transition cursor-pointer"
+              style={{
+                background: "var(--p2)",
+                color: "var(--p2-on)",
+              }}
             >
               السؤال التالي
               <ArrowLeft className="w-5 h-5" />
             </button>
           ) : (
-            <div className="text-center text-xs text-[#98A2C3] py-1">
+            <div
+              className="text-center text-xs py-1"
+              style={{ color: "var(--text-muted)" }}
+            >
               بانتظار المضيف ينتقل للسؤال التالي...
             </div>
           )}

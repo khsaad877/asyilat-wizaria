@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { RotateCcw, Trophy } from "lucide-react";
 import { hostResetCurrentGame, playXOMove } from "@/lib/gameService";
+import { resolveRoomMode } from "@/lib/modeData";
 import {
   playNeonClick,
   playWinFanfare,
@@ -65,7 +66,12 @@ export default function XOGame({
     triggerHaptic("tap");
     setSubmitting(true);
     try {
-      await hostResetCurrentGame(roomCode, "xo", room.gameState);
+      await hostResetCurrentGame(
+        roomCode,
+        "xo",
+        room.gameState,
+        resolveRoomMode(room.roomMode)
+      );
     } finally {
       setSubmitting(false);
     }
@@ -83,24 +89,44 @@ export default function XOGame({
       {/* Mini Win Counter */}
       <div className="grid grid-cols-3 gap-2">
         <div className="cyber-card-pink rounded-2xl p-2.5 text-center">
-          <div className="text-[11px] font-bold text-[#FF007F]">
+          <div
+            className="text-[11px] font-bold truncate"
+            style={{ color: "var(--p1)" }}
+          >
             X • {hostName}
           </div>
-          <div className="text-2xl font-black text-[#FF007F] text-glow-pink tabular-nums">
+          <div
+            className="text-2xl font-black text-glow-pink tabular-nums"
+            style={{ color: "var(--p1)" }}
+          >
             {xo.xoWins.p1}
           </div>
         </div>
         <div className="cyber-card-yellow rounded-2xl p-2.5 text-center">
-          <div className="text-[11px] font-bold text-[#FCEE0A]">تعادل</div>
-          <div className="text-2xl font-black text-[#FCEE0A] text-glow-yellow tabular-nums">
+          <div
+            className="text-[11px] font-bold"
+            style={{ color: "var(--accent)" }}
+          >
+            تعادل
+          </div>
+          <div
+            className="text-2xl font-black text-glow-yellow tabular-nums"
+            style={{ color: "var(--accent)" }}
+          >
             {xo.xoWins.draws}
           </div>
         </div>
         <div className="cyber-card rounded-2xl p-2.5 text-center">
-          <div className="text-[11px] font-bold text-[#00F0FF]">
+          <div
+            className="text-[11px] font-bold truncate"
+            style={{ color: "var(--p2)" }}
+          >
             O • {guestName}
           </div>
-          <div className="text-2xl font-black text-[#00F0FF] text-glow-cyan tabular-nums">
+          <div
+            className="text-2xl font-black text-glow-cyan tabular-nums"
+            style={{ color: "var(--p2)" }}
+          >
             {xo.xoWins.p2}
           </div>
         </div>
@@ -109,12 +135,27 @@ export default function XOGame({
       {/* Turn / Winner Banner */}
       <div
         className={`rounded-2xl px-4 py-3 text-center border font-extrabold text-sm ${
-          xo.winner
-            ? "bg-[#FCEE0A]/15 border-[#FCEE0A]/60 text-[#FCEE0A] glow-yellow"
-            : room.currentTurn === "p1"
-              ? "bg-[#FF007F]/15 border-[#FF007F]/50 text-[#FF007F]"
-              : "bg-[#00F0FF]/15 border-[#00F0FF]/50 text-[#00F0FF]"
+          xo.winner ? "glow-yellow" : ""
         }`}
+        style={
+          xo.winner
+            ? {
+                background: "var(--accent-soft)",
+                borderColor: "var(--accent-border)",
+                color: "var(--accent)",
+              }
+            : room.currentTurn === "p1"
+              ? {
+                  background: "var(--p1-soft)",
+                  borderColor: "var(--p1-border)",
+                  color: "var(--p1)",
+                }
+              : {
+                  background: "var(--p2-soft)",
+                  borderColor: "var(--p2-border)",
+                  color: "var(--p2)",
+                }
+        }
       >
         {winnerMessage ? (
           <span className="inline-flex items-center gap-2 text-base">
@@ -132,12 +173,39 @@ export default function XOGame({
         )}
       </div>
 
-      {/* 3x3 Neon Board */}
+      {/* 3x3 Theme-Adaptive Board */}
       <div className="cyber-card rounded-3xl p-4">
         <div className="grid grid-cols-3 gap-3 max-w-[320px] mx-auto" dir="ltr">
           {xo.board.map((cell, idx) => {
             const isWinCell = xo.winningLine?.includes(idx) ?? false;
             const canClick = isMyTurn && cell === null && !submitting;
+
+            const cellStyle: React.CSSProperties = isWinCell
+              ? cell === "X"
+                ? {
+                    background: "var(--p1-soft)",
+                    borderColor: "var(--p1)",
+                    boxShadow: "0 0 18px var(--p1-glow)",
+                  }
+                : {
+                    background: "var(--p2-soft)",
+                    borderColor: "var(--p2)",
+                    boxShadow: "0 0 18px var(--p2-glow)",
+                  }
+              : cell === "X"
+                ? {
+                    background: "var(--p1-soft)",
+                    borderColor: "var(--p1-border)",
+                  }
+                : cell === "O"
+                  ? {
+                      background: "var(--p2-soft)",
+                      borderColor: "var(--p2-border)",
+                    }
+                  : {
+                      background: "var(--surface-input)",
+                      borderColor: "var(--border-subtle)",
+                    };
 
             return (
               <button
@@ -145,27 +213,28 @@ export default function XOGame({
                 type="button"
                 disabled={!canClick}
                 onClick={() => handleCellClick(idx)}
+                style={cellStyle}
                 className={`aspect-square rounded-2xl border-2 flex items-center justify-center text-5xl font-black transition-all duration-200 ${
                   isWinCell
-                    ? cell === "X"
-                      ? "bg-[#FF007F]/25 border-[#FF007F] glow-pink scale-[1.03]"
-                      : "bg-[#00F0FF]/25 border-[#00F0FF] glow-cyan scale-[1.03]"
-                    : cell === "X"
-                      ? "bg-[#FF007F]/10 border-[#FF007F]/50"
-                      : cell === "O"
-                        ? "bg-[#00F0FF]/10 border-[#00F0FF]/50"
-                        : canClick
-                          ? "bg-[#06060E]/85 border-white/15 hover:border-[#00F0FF]/70 hover:bg-[#00F0FF]/10 active:scale-95 cursor-pointer"
-                          : "bg-[#06060E]/70 border-white/10 cursor-default"
+                    ? "scale-[1.03]"
+                    : canClick
+                      ? "hover:scale-[1.02] active:scale-95 cursor-pointer"
+                      : "cursor-default"
                 }`}
               >
                 {cell === "X" && (
-                  <span className="text-[#FF007F] text-glow-pink select-none">
+                  <span
+                    className="text-glow-pink select-none"
+                    style={{ color: "var(--p1)" }}
+                  >
                     X
                   </span>
                 )}
                 {cell === "O" && (
-                  <span className="text-[#00F0FF] text-glow-cyan select-none">
+                  <span
+                    className="text-glow-cyan select-none"
+                    style={{ color: "var(--p2)" }}
+                  >
                     O
                   </span>
                 )}
@@ -181,7 +250,11 @@ export default function XOGame({
           type="button"
           onClick={handleQuickReset}
           disabled={submitting}
-          className="w-full py-3.5 px-4 rounded-2xl bg-[#00F0FF] text-[#06060E] font-black text-base flex items-center justify-center gap-2 glow-cyan hover:brightness-110 active:scale-[0.98] transition cursor-pointer"
+          className="w-full py-3.5 px-4 rounded-2xl font-black text-base flex items-center justify-center gap-2 glow-cyan hover:brightness-110 active:scale-[0.98] transition cursor-pointer"
+          style={{
+            background: "var(--p2)",
+            color: "var(--p2-on)",
+          }}
         >
           <RotateCcw className="w-5 h-5" />
           جولة XO سريعة جديدة

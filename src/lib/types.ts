@@ -3,6 +3,18 @@ import type { Timestamp } from "firebase/firestore";
 export type PlayerId = "p1" | "p2";
 export type PlayerRole = "host" | "guest";
 export type RoomStatus = "waiting" | "active";
+export type RoomMode = "couples" | "guys" | "girls";
+
+export type ThemeId =
+  | "cyberpunk"
+  | "midnight_rose"
+  | "neon_violet"
+  | "tactical_carbon"
+  | "desert_gold"
+  | "arctic_slate"
+  | "pastel_dream"
+  | "peachy_glow"
+  | "mint_blossom";
 
 export type GameMode =
   | "menu"
@@ -140,6 +152,7 @@ export interface RoomGameState {
 }
 
 export interface RoomDoc {
+  roomMode?: RoomMode;
   hostName: string;
   guestCode: string;
   status: RoomStatus;

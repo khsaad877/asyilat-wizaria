@@ -1,21 +1,352 @@
 @import "tailwindcss";
 
-:root {
-  --bg-carbon: #06060E;
-  --bg-glass: rgba(14, 14, 31, 0.9);
-  --neon-pink: #FF007F;
-  --neon-cyan: #00F0FF;
-  --neon-yellow: #FCEE0A;
+/* ==========================================================================
+   SEMANTIC MULTI-THEME DESIGN TOKENS (9 Themes across 3 Modes)
+   Default: Couples — Cyberpunk
+   ========================================================================== */
+:root,
+[data-theme="cyberpunk"] {
+  --bg-base: #06060E;
+  --bg-grad-1: rgba(255, 0, 127, 0.14);
+  --bg-grad-2: rgba(0, 240, 255, 0.12);
+  --bg-grad-3: rgba(252, 238, 10, 0.06);
+  --grid-line: rgba(0, 240, 255, 0.045);
+
+  --surface-card: rgba(14, 14, 31, 0.90);
+  --surface-header: rgba(6, 6, 14, 0.90);
+  --surface-input: rgba(6, 6, 14, 0.90);
+  --surface-subtle: rgba(255, 255, 255, 0.05);
+  --border-subtle: rgba(255, 255, 255, 0.12);
+  --card-shadow: rgba(0, 0, 0, 0.55);
+  --card-inset: rgba(255, 255, 255, 0.06);
+
   --text-primary: #F5F7FF;
   --text-muted: #98A2C3;
+
+  --p1: #FF007F;
+  --p1-soft: rgba(255, 0, 127, 0.15);
+  --p1-border: rgba(255, 0, 127, 0.45);
+  --p1-glow: rgba(255, 0, 127, 0.35);
+  --p1-on: #FFFFFF;
+
+  --p2: #00F0FF;
+  --p2-soft: rgba(0, 240, 255, 0.15);
+  --p2-border: rgba(0, 240, 255, 0.42);
+  --p2-glow: rgba(0, 240, 255, 0.35);
+  --p2-on: #06060E;
+
+  --accent: #FCEE0A;
+  --accent-soft: rgba(252, 238, 10, 0.14);
+  --accent-border: rgba(252, 238, 10, 0.45);
+  --accent-glow: rgba(252, 238, 10, 0.30);
+  --accent-on: #06060E;
+}
+
+/* COUPLES 2: Midnight Rose (Velvet Dark Burgundy & Soft Rose Gold) */
+[data-theme="midnight_rose"] {
+  --bg-base: #0B0711;
+  --bg-grad-1: rgba(225, 29, 72, 0.20);
+  --bg-grad-2: rgba(245, 183, 165, 0.14);
+  --bg-grad-3: rgba(217, 119, 152, 0.10);
+  --grid-line: rgba(245, 183, 165, 0.04);
+
+  --surface-card: rgba(24, 14, 30, 0.90);
+  --surface-header: rgba(11, 7, 17, 0.92);
+  --surface-input: rgba(13, 8, 20, 0.92);
+  --surface-subtle: rgba(255, 240, 245, 0.05);
+  --border-subtle: rgba(245, 183, 165, 0.16);
+  --card-shadow: rgba(0, 0, 0, 0.58);
+  --card-inset: rgba(255, 228, 235, 0.06);
+
+  --text-primary: #FDF2F8;
+  --text-muted: #C7AEC0;
+
+  --p1: #F43F5E;
+  --p1-soft: rgba(244, 63, 94, 0.16);
+  --p1-border: rgba(244, 63, 94, 0.48);
+  --p1-glow: rgba(244, 63, 94, 0.35);
+  --p1-on: #FFFFFF;
+
+  --p2: #F5B7A5;
+  --p2-soft: rgba(245, 183, 165, 0.16);
+  --p2-border: rgba(245, 183, 165, 0.45);
+  --p2-glow: rgba(245, 183, 165, 0.28);
+  --p2-on: #1B0B14;
+
+  --accent: #FCD34D;
+  --accent-soft: rgba(252, 211, 77, 0.14);
+  --accent-border: rgba(252, 211, 77, 0.45);
+  --accent-glow: rgba(252, 211, 77, 0.28);
+  --accent-on: #1B0B14;
+}
+
+/* COUPLES 3: Neon Violet (Glowing Night Violet & Electric Sky) */
+[data-theme="neon_violet"] {
+  --bg-base: #070616;
+  --bg-grad-1: rgba(217, 70, 239, 0.19);
+  --bg-grad-2: rgba(56, 189, 248, 0.15);
+  --bg-grad-3: rgba(168, 85, 247, 0.12);
+  --grid-line: rgba(168, 85, 247, 0.055);
+
+  --surface-card: rgba(18, 14, 42, 0.90);
+  --surface-header: rgba(7, 6, 22, 0.92);
+  --surface-input: rgba(9, 8, 28, 0.92);
+  --surface-subtle: rgba(232, 225, 255, 0.055);
+  --border-subtle: rgba(168, 85, 247, 0.20);
+  --card-shadow: rgba(0, 0, 0, 0.58);
+  --card-inset: rgba(235, 225, 255, 0.06);
+
+  --text-primary: #F5F3FF;
+  --text-muted: #A9A4D4;
+
+  --p1: #E879F9;
+  --p1-soft: rgba(232, 121, 249, 0.16);
+  --p1-border: rgba(232, 121, 249, 0.48);
+  --p1-glow: rgba(217, 70, 239, 0.35);
+  --p1-on: #150724;
+
+  --p2: #38BDF8;
+  --p2-soft: rgba(56, 189, 248, 0.16);
+  --p2-border: rgba(56, 189, 248, 0.46);
+  --p2-glow: rgba(56, 189, 248, 0.34);
+  --p2-on: #051120;
+
+  --accent: #FDE047;
+  --accent-soft: rgba(253, 224, 71, 0.14);
+  --accent-border: rgba(253, 224, 71, 0.45);
+  --accent-glow: rgba(253, 224, 71, 0.28);
+  --accent-on: #0F0A1F;
+}
+
+/* GUYS 1: Tactical Carbon (Default — Carbon + Neon Emerald & Electric Blue) */
+[data-theme="tactical_carbon"] {
+  --bg-base: #070B0E;
+  --bg-grad-1: rgba(16, 185, 129, 0.16);
+  --bg-grad-2: rgba(56, 189, 248, 0.14);
+  --bg-grad-3: rgba(163, 230, 53, 0.07);
+  --grid-line: rgba(16, 185, 129, 0.055);
+
+  --surface-card: rgba(14, 21, 27, 0.92);
+  --surface-header: rgba(7, 11, 14, 0.92);
+  --surface-input: rgba(8, 13, 17, 0.92);
+  --surface-subtle: rgba(236, 253, 245, 0.05);
+  --border-subtle: rgba(16, 185, 129, 0.18);
+  --card-shadow: rgba(0, 0, 0, 0.58);
+  --card-inset: rgba(236, 253, 245, 0.05);
+
+  --text-primary: #ECFDF5;
+  --text-muted: #93ABB8;
+
+  --p1: #10B981;
+  --p1-soft: rgba(16, 185, 129, 0.16);
+  --p1-border: rgba(16, 185, 129, 0.48);
+  --p1-glow: rgba(16, 185, 129, 0.34);
+  --p1-on: #04150E;
+
+  --p2: #38BDF8;
+  --p2-soft: rgba(56, 189, 248, 0.16);
+  --p2-border: rgba(56, 189, 248, 0.46);
+  --p2-glow: rgba(56, 189, 248, 0.34);
+  --p2-on: #04121D;
+
+  --accent: #A3E635;
+  --accent-soft: rgba(163, 230, 53, 0.14);
+  --accent-border: rgba(163, 230, 53, 0.46);
+  --accent-glow: rgba(163, 230, 53, 0.28);
+  --accent-on: #0A1403;
+}
+
+/* GUYS 2: Desert Gold (Warm Dark Espresso + Luxury Amber & Gold) */
+[data-theme="desert_gold"] {
+  --bg-base: #0E0A06;
+  --bg-grad-1: rgba(245, 158, 11, 0.17);
+  --bg-grad-2: rgba(234, 88, 12, 0.14);
+  --bg-grad-3: rgba(250, 204, 21, 0.08);
+  --grid-line: rgba(245, 158, 11, 0.045);
+
+  --surface-card: rgba(26, 19, 12, 0.92);
+  --surface-header: rgba(14, 10, 6, 0.92);
+  --surface-input: rgba(16, 12, 7, 0.92);
+  --surface-subtle: rgba(255, 251, 235, 0.05);
+  --border-subtle: rgba(245, 158, 11, 0.20);
+  --card-shadow: rgba(0, 0, 0, 0.60);
+  --card-inset: rgba(255, 244, 214, 0.05);
+
+  --text-primary: #FFFBEB;
+  --text-muted: #C7B093;
+
+  --p1: #F59E0B;
+  --p1-soft: rgba(245, 158, 11, 0.16);
+  --p1-border: rgba(245, 158, 11, 0.48);
+  --p1-glow: rgba(245, 158, 11, 0.34);
+  --p1-on: #1A0F02;
+
+  --p2: #FB923C;
+  --p2-soft: rgba(251, 146, 60, 0.16);
+  --p2-border: rgba(251, 146, 60, 0.46);
+  --p2-glow: rgba(251, 146, 60, 0.32);
+  --p2-on: #1D0B02;
+
+  --accent: #FDE047;
+  --accent-soft: rgba(253, 224, 71, 0.14);
+  --accent-border: rgba(253, 224, 71, 0.46);
+  --accent-glow: rgba(253, 224, 71, 0.28);
+  --accent-on: #1A0F02;
+}
+
+/* GUYS 3: Arctic Slate (Cool Slate + Metallic Cyan & Steel Indigo) */
+[data-theme="arctic_slate"] {
+  --bg-base: #0B111A;
+  --bg-grad-1: rgba(56, 189, 248, 0.16);
+  --bg-grad-2: rgba(129, 140, 248, 0.15);
+  --bg-grad-3: rgba(148, 163, 184, 0.10);
+  --grid-line: rgba(148, 163, 184, 0.055);
+
+  --surface-card: rgba(20, 29, 43, 0.92);
+  --surface-header: rgba(11, 17, 26, 0.92);
+  --surface-input: rgba(12, 19, 30, 0.92);
+  --surface-subtle: rgba(241, 245, 249, 0.055);
+  --border-subtle: rgba(148, 163, 184, 0.22);
+  --card-shadow: rgba(0, 0, 0, 0.55);
+  --card-inset: rgba(241, 245, 249, 0.06);
+
+  --text-primary: #F1F5F9;
+  --text-muted: #9DB0C9;
+
+  --p1: #38BDF8;
+  --p1-soft: rgba(56, 189, 248, 0.16);
+  --p1-border: rgba(56, 189, 248, 0.48);
+  --p1-glow: rgba(56, 189, 248, 0.34);
+  --p1-on: #061320;
+
+  --p2: #818CF8;
+  --p2-soft: rgba(129, 140, 248, 0.17);
+  --p2-border: rgba(129, 140, 248, 0.48);
+  --p2-glow: rgba(129, 140, 248, 0.34);
+  --p2-on: #FFFFFF;
+
+  --accent: #7DD3FC;
+  --accent-soft: rgba(125, 211, 252, 0.15);
+  --accent-border: rgba(125, 211, 252, 0.46);
+  --accent-glow: rgba(125, 211, 252, 0.28);
+  --accent-on: #061320;
+}
+
+/* GIRLS 1: Pastel Dream (Default — Soft Lavender & Rose Glassmorphism, High-Contrast Text) */
+[data-theme="pastel_dream"] {
+  --bg-base: #FAF5FF;
+  --bg-grad-1: rgba(236, 72, 153, 0.14);
+  --bg-grad-2: rgba(167, 139, 250, 0.18);
+  --bg-grad-3: rgba(244, 114, 182, 0.10);
+  --grid-line: rgba(139, 92, 246, 0.05);
+
+  --surface-card: rgba(255, 255, 255, 0.88);
+  --surface-header: rgba(250, 245, 255, 0.92);
+  --surface-input: rgba(255, 255, 255, 0.96);
+  --surface-subtle: rgba(124, 58, 237, 0.07);
+  --border-subtle: rgba(124, 58, 237, 0.20);
+  --card-shadow: rgba(109, 40, 217, 0.10);
+  --card-inset: rgba(255, 255, 255, 0.85);
+
+  --text-primary: #2B1B42;
+  --text-muted: #675082;
+
+  --p1: #DB2777;
+  --p1-soft: rgba(219, 39, 119, 0.11);
+  --p1-border: rgba(219, 39, 119, 0.42);
+  --p1-glow: rgba(219, 39, 119, 0.22);
+  --p1-on: #FFFFFF;
+
+  --p2: #7C3AED;
+  --p2-soft: rgba(124, 58, 237, 0.11);
+  --p2-border: rgba(124, 58, 237, 0.42);
+  --p2-glow: rgba(124, 58, 237, 0.22);
+  --p2-on: #FFFFFF;
+
+  --accent: #A21CAF;
+  --accent-soft: rgba(162, 28, 175, 0.10);
+  --accent-border: rgba(162, 28, 175, 0.38);
+  --accent-glow: rgba(162, 28, 175, 0.18);
+  --accent-on: #FFFFFF;
+}
+
+/* GIRLS 2: Peachy Glow (Warm Cream & Peach + Soft Golden Accents, High-Contrast Text) */
+[data-theme="peachy_glow"] {
+  --bg-base: #FFF8F3;
+  --bg-grad-1: rgba(251, 146, 60, 0.17);
+  --bg-grad-2: rgba(244, 114, 182, 0.13);
+  --bg-grad-3: rgba(245, 158, 11, 0.11);
+  --grid-line: rgba(234, 88, 12, 0.045);
+
+  --surface-card: rgba(255, 255, 255, 0.90);
+  --surface-header: rgba(255, 248, 243, 0.92);
+  --surface-input: rgba(255, 255, 255, 0.97);
+  --surface-subtle: rgba(234, 88, 12, 0.07);
+  --border-subtle: rgba(234, 88, 12, 0.20);
+  --card-shadow: rgba(194, 65, 12, 0.10);
+  --card-inset: rgba(255, 255, 255, 0.85);
+
+  --text-primary: #3B1D14;
+  --text-muted: #7A5141;
+
+  --p1: #E11D48;
+  --p1-soft: rgba(225, 29, 72, 0.11);
+  --p1-border: rgba(225, 29, 72, 0.42);
+  --p1-glow: rgba(225, 29, 72, 0.20);
+  --p1-on: #FFFFFF;
+
+  --p2: #EA580C;
+  --p2-soft: rgba(234, 88, 12, 0.11);
+  --p2-border: rgba(234, 88, 12, 0.42);
+  --p2-glow: rgba(234, 88, 12, 0.20);
+  --p2-on: #FFFFFF;
+
+  --accent: #B45309;
+  --accent-soft: rgba(180, 83, 9, 0.10);
+  --accent-border: rgba(180, 83, 9, 0.40);
+  --accent-glow: rgba(180, 83, 9, 0.18);
+  --accent-on: #FFFFFF;
+}
+
+/* GIRLS 3: Mint Blossom (Calm Mint & Pearl White + Soft Pink Accents, High-Contrast Text) */
+[data-theme="mint_blossom"] {
+  --bg-base: #F2FBF8;
+  --bg-grad-1: rgba(16, 185, 129, 0.14);
+  --bg-grad-2: rgba(244, 114, 182, 0.13);
+  --bg-grad-3: rgba(20, 184, 166, 0.10);
+  --grid-line: rgba(13, 148, 136, 0.05);
+
+  --surface-card: rgba(255, 255, 255, 0.90);
+  --surface-header: rgba(242, 251, 248, 0.92);
+  --surface-input: rgba(255, 255, 255, 0.97);
+  --surface-subtle: rgba(13, 148, 136, 0.07);
+  --border-subtle: rgba(13, 148, 136, 0.20);
+  --card-shadow: rgba(13, 148, 136, 0.10);
+  --card-inset: rgba(255, 255, 255, 0.85);
+
+  --text-primary: #12332C;
+  --text-muted: #426960;
+
+  --p1: #DB2777;
+  --p1-soft: rgba(219, 39, 119, 0.11);
+  --p1-border: rgba(219, 39, 119, 0.40);
+  --p1-glow: rgba(219, 39, 119, 0.20);
+  --p1-on: #FFFFFF;
+
+  --p2: #0D9488;
+  --p2-soft: rgba(13, 148, 136, 0.11);
+  --p2-border: rgba(13, 148, 136, 0.42);
+  --p2-glow: rgba(13, 148, 136, 0.20);
+  --p2-on: #FFFFFF;
+
+  --accent: #047857;
+  --accent-soft: rgba(4, 120, 87, 0.10);
+  --accent-border: rgba(4, 120, 87, 0.40);
+  --accent-glow: rgba(4, 120, 87, 0.18);
+  --accent-on: #FFFFFF;
 }
 
 @theme inline {
-  --color-carbon: #06060E;
-  --color-glass: #0E0E1F;
-  --color-neon-pink: #FF007F;
-  --color-neon-cyan: #00F0FF;
-  --color-neon-yellow: #FCEE0A;
   --font-sans: var(--font-cairo), "Cairo", system-ui, -apple-system, sans-serif;
 }
 
@@ -26,104 +357,101 @@
 
 html,
 body {
-  background-color: #06060E;
-  color: #F5F7FF;
+  background-color: var(--bg-base);
+  color: var(--text-primary);
   font-family: var(--font-cairo), "Cairo", system-ui, sans-serif;
   overflow-x: hidden;
   min-height: 100dvh;
+  transition: background-color 0.28s ease, color 0.22s ease;
 }
 
-/* Digital Cyberpunk Grid + Subtle Neon Ambient Glow */
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+/* Adaptive Ambient Grid Background */
 .cyber-bg {
-  background-color: #06060E;
+  background-color: var(--bg-base);
   background-image:
-    radial-gradient(circle at 15% 12%, rgba(255, 0, 127, 0.14), transparent 38%),
-    radial-gradient(circle at 86% 22%, rgba(0, 240, 255, 0.12), transparent 36%),
-    radial-gradient(circle at 50% 92%, rgba(252, 238, 10, 0.06), transparent 40%),
-    linear-gradient(rgba(0, 240, 255, 0.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(0, 240, 255, 0.045) 1px, transparent 1px);
+    radial-gradient(circle at 15% 12%, var(--bg-grad-1), transparent 40%),
+    radial-gradient(circle at 86% 22%, var(--bg-grad-2), transparent 38%),
+    radial-gradient(circle at 50% 92%, var(--bg-grad-3), transparent 42%),
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
   background-size: 100% 100%, 100% 100%, 100% 100%, 34px 34px, 34px 34px;
   background-attachment: fixed;
 }
 
-/* Glassmorphic Cyberpunk Cards */
+/* Glassmorphic Adaptive Cards */
 .cyber-card {
-  background: rgba(14, 14, 31, 0.9);
+  background: var(--surface-card);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(0, 240, 255, 0.22);
+  border: 1px solid var(--p2-border);
   box-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.55),
-    0 0 18px rgba(0, 240, 255, 0.07),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    0 12px 30px var(--card-shadow),
+    0 0 18px color-mix(in srgb, var(--p2-glow) 32%, transparent),
+    inset 0 1px 0 var(--card-inset);
 }
 
 .cyber-card-pink {
-  background: rgba(14, 14, 31, 0.9);
+  background: var(--surface-card);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(255, 0, 127, 0.38);
+  border: 1px solid var(--p1-border);
   box-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.55),
-    0 0 22px rgba(255, 0, 127, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    0 12px 30px var(--card-shadow),
+    0 0 22px color-mix(in srgb, var(--p1-glow) 40%, transparent),
+    inset 0 1px 0 var(--card-inset);
 }
 
 .cyber-card-yellow {
-  background: rgba(14, 14, 31, 0.9);
+  background: var(--surface-card);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(252, 238, 10, 0.36);
+  border: 1px solid var(--accent-border);
   box-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.55),
-    0 0 20px rgba(252, 238, 10, 0.11),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    0 12px 30px var(--card-shadow),
+    0 0 20px color-mix(in srgb, var(--accent-glow) 38%, transparent),
+    inset 0 1px 0 var(--card-inset);
 }
 
-/* Neon Glow Shadows */
+/* Adaptive Glow Shadows */
 .glow-pink {
-  box-shadow: 0 0 14px rgba(255, 0, 127, 0.45), 0 0 32px rgba(255, 0, 127, 0.18);
+  box-shadow: 0 4px 18px var(--p1-glow);
 }
 
 .glow-cyan {
-  box-shadow: 0 0 14px rgba(0, 240, 255, 0.45), 0 0 32px rgba(0, 240, 255, 0.18);
+  box-shadow: 0 4px 18px var(--p2-glow);
 }
 
 .glow-yellow {
-  box-shadow: 0 0 14px rgba(252, 238, 10, 0.4), 0 0 28px rgba(252, 238, 10, 0.15);
+  box-shadow: 0 4px 18px var(--accent-glow);
 }
 
 .text-glow-pink {
-  text-shadow: 0 0 12px rgba(255, 0, 127, 0.65);
+  text-shadow: 0 0 12px var(--p1-glow);
 }
 
 .text-glow-cyan {
-  text-shadow: 0 0 12px rgba(0, 240, 255, 0.65);
+  text-shadow: 0 0 12px var(--p2-glow);
 }
 
 .text-glow-yellow {
-  text-shadow: 0 0 12px rgba(252, 238, 10, 0.6);
+  text-shadow: 0 0 12px var(--accent-glow);
 }
 
-/* Numeric Stability */
+/* Light-theme subtle text shadow softening for razor-sharp readability */
+[data-scheme="light"] .text-glow-pink,
+[data-scheme="light"] .text-glow-cyan,
+[data-scheme="light"] .text-glow-yellow {
+  text-shadow: none;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
-}
-
-/* Subtle Animations */
-@keyframes pulse-neon {
-  0%, 100% {
-    opacity: 1;
-    filter: drop-shadow(0 0 8px rgba(0, 240, 255, 0.55));
-  }
-  50% {
-    opacity: 0.78;
-    filter: drop-shadow(0 0 16px rgba(255, 0, 127, 0.65));
-  }
-}
-
-.animate-pulse-neon {
-  animation: pulse-neon 2.6s ease-in-out infinite;
 }
 
 @keyframes float-soft {
@@ -162,21 +490,21 @@ body {
   animation: float-up-reaction 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* Custom Dark Scrollbar */
+/* Custom Adaptive Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #06060E;
+  background: var(--bg-base);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(0, 240, 255, 0.25);
+  background: var(--p2-border);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 0, 127, 0.5);
+  background: var(--p1);
 }

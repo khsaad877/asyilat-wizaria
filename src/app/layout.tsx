@@ -47,8 +47,8 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="ar" dir="rtl" className={`${cairo.variable} dark h-full`}>
-      <body className="cyber-bg min-h-dvh antialiased text-[#F5F7FF] selection:bg-[#FF007F]/30 selection:text-white">
+    <html lang="ar" dir="rtl" data-theme="cyberpunk" data-scheme="dark" className={`${cairo.variable} dark h-full`}>
+      <body className="cyber-bg min-h-dvh antialiased text-[var(--text-primary)] selection:bg-[var(--p1-soft)]">
         <div className="relative min-h-dvh w-full flex flex-col">
           {children}
         </div>

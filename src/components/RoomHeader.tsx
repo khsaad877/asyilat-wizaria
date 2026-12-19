@@ -13,12 +13,15 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import ThemeSwitcher from "@/components/ThemeSwitcher";
 import { hostResetScores } from "@/lib/gameService";
+import { resolveRoomMode } from "@/lib/modeData";
 import {
   playNeonClick,
   triggerHaptic,
   useSoundMute,
 } from "@/lib/soundEffects";
+import { getModeMeta } from "@/lib/themes";
 import type { PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
 
 interface RoomHeaderProps {
@@ -39,6 +42,8 @@ export default function RoomHeader({
   const [resettingScores, setResettingScores] = useState(false);
   const [muted, toggleMute] = useSoundMute();
 
+  const roomMode = resolveRoomMode(room.roomMode);
+  const modeMeta = getModeMeta(roomMode);
   const isHost = myRole === "p1";
   const hostName = players.p1?.name || room.hostName || "المضيف";
   const guestName = players.p2?.name || "بانتظار الضيف...";
@@ -49,7 +54,7 @@ export default function RoomHeader({
     window.setTimeout(() => setFeedbackMsg(null), 2000);
   };
 
-  // Direct link with ?room=CODE that auto-fills the Guest room code on Home
+  // Direct link with ?room=CODE that auto-fills the Guest room code & mode on Home
   const getRoomShareUrl = () => {
     if (typeof window === "undefined") return `/?room=${displayCode}`;
     return `${window.location.origin}/?room=${displayCode}`;
@@ -84,24 +89,25 @@ export default function RoomHeader({
     if (ok) showToast("✓ تم نسخ رقم الغرفة!");
   };
 
-  // Feature 5: One-tap Share Link using navigator.share with clipboard fallback
   const handleShareOrCopyLink = async () => {
     playNeonClick();
     triggerHaptic("tap");
     const shareUrl = getRoomShareUrl();
     const shareData = {
-      title: "أسئلة وزارية ⚡",
-      text: `تعال نلعب "أسئلة وزارية"! رقم الغرفة: ${displayCode}`,
+      title: `أسئلة وزارية — ${modeMeta.title} ${modeMeta.emoji}`,
+      text: `تعال نلعب "أسئلة وزارية" (${modeMeta.title})! رقم الغرفة: ${displayCode}`,
       url: shareUrl,
     };
 
-    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+    if (
+      typeof navigator !== "undefined" &&
+      typeof navigator.share === "function"
+    ) {
       try {
         await navigator.share(shareData);
         showToast("✓ تمت مشاركة رابط الغرفة!");
         return;
       } catch (err) {
-        // If user cancelled native share sheet, don't overwrite clipboard silently
         if (err instanceof Error && err.name === "AbortError") {
           return;
         }
@@ -134,17 +140,32 @@ export default function RoomHeader({
   };
 
   return (
-    <header className="sticky top-0 z-30 w-full backdrop-blur-xl bg-[#06060E]/90 border-b border-[#00F0FF]/25">
+    <header
+      className="sticky top-0 z-30 w-full backdrop-blur-xl border-b"
+      style={{
+        background: "var(--surface-header)",
+        borderColor: "var(--p2-border)",
+      }}
+    >
       <div className="max-w-lg mx-auto px-3.5 py-2.5 space-y-2.5">
-        {/* Top Row: Role Badge + 4-Digit Room Code + Share/Copy + Sound Mute */}
+        {/* Top Row: Role Badge + Room Code + Share + Theme Switcher + Mute */}
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5 min-w-0">
             <span
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-extrabold border shrink-0 ${
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-extrabold border shrink-0"
+              style={
                 isHost
-                  ? "bg-[#FF007F]/15 border-[#FF007F]/60 text-[#FF007F] shadow-[0_0_12px_rgba(255,0,127,0.28)]"
-                  : "bg-[#00F0FF]/15 border-[#00F0FF]/60 text-[#00F0FF] shadow-[0_0_12px_rgba(0,240,255,0.28)]"
-              }`}
+                  ? {
+                      background: "var(--p1-soft)",
+                      borderColor: "var(--p1-border)",
+                      color: "var(--p1)",
+                    }
+                  : {
+                      background: "var(--p2-soft)",
+                      borderColor: "var(--p2-border)",
+                      color: "var(--p2)",
+                    }
+              }
             >
               {isHost ? (
                 <Shield className="w-3.5 h-3.5" />
@@ -154,14 +175,18 @@ export default function RoomHeader({
               {isHost ? "مضيف" : "ضيف"}
             </span>
 
-            {/* Room Code Pill + Quick Copy/Share right next to it */}
-            <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0E0E1F] border border-[#FCEE0A]/45">
-              <span className="text-[10px] font-bold text-[#98A2C3] hidden sm:inline">
-                الغرفة
-              </span>
+            {/* Room Code Pill + Copy */}
+            <div
+              className="flex items-center gap-1 px-2 py-1 rounded-lg border"
+              style={{
+                background: "var(--surface-card)",
+                borderColor: "var(--accent-border)",
+              }}
+            >
               <span
                 dir="ltr"
-                className="text-sm font-black tracking-[0.18em] text-[#FCEE0A] text-glow-yellow tabular-nums"
+                className="text-sm font-black tracking-[0.16em] text-glow-yellow tabular-nums"
+                style={{ color: "var(--accent)" }}
               >
                 {displayCode}
               </span>
@@ -169,7 +194,8 @@ export default function RoomHeader({
                 type="button"
                 onClick={handleCopyCode}
                 title="نسخ رقم الغرفة"
-                className="p-1 rounded-md text-[#FCEE0A]/80 hover:text-[#FCEE0A] hover:bg-[#FCEE0A]/15 active:scale-90 transition cursor-pointer"
+                className="p-0.5 rounded-md hover:opacity-80 active:scale-90 transition cursor-pointer"
+                style={{ color: "var(--accent)" }}
               >
                 <Copy className="w-3.5 h-3.5" />
               </button>
@@ -182,11 +208,19 @@ export default function RoomHeader({
               type="button"
               onClick={handleShareOrCopyLink}
               title="نسخ أو مشاركة رابط الغرفة المباشر"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#00F0FF]/15 border border-[#00F0FF]/55 text-[#00F0FF] hover:bg-[#00F0FF]/25 active:scale-95 transition text-xs font-extrabold cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border active:scale-95 transition text-xs font-extrabold cursor-pointer"
+              style={{
+                background: "var(--p2-soft)",
+                borderColor: "var(--p2-border)",
+                color: "var(--p2)",
+              }}
             >
               <Share2 className="w-3.5 h-3.5" />
-              <span>مشاركة</span>
+              <span className="hidden xs:inline">مشاركة</span>
             </button>
+
+            {/* Multi-Theme Switcher for Active Room Mode */}
+            <ThemeSwitcher mode={roomMode} compact />
 
             {/* Mute / Unmute Sound Toggle */}
             <button
@@ -194,11 +228,20 @@ export default function RoomHeader({
               onClick={toggleMute}
               title={muted ? "تشغيل المؤثرات الصوتية" : "كتم المؤثرات الصوتية"}
               aria-label={muted ? "تشغيل الصوت" : "كتم الصوت"}
-              className={`p-1.5 rounded-lg border active:scale-95 transition cursor-pointer ${
+              className="p-1.5 rounded-lg border active:scale-95 transition cursor-pointer"
+              style={
                 muted
-                  ? "bg-[#FF007F]/15 border-[#FF007F]/50 text-[#FF007F]"
-                  : "bg-[#0E0E1F] border-white/15 text-[#F5F7FF] hover:border-[#00F0FF]/50 hover:text-[#00F0FF]"
-              }`}
+                  ? {
+                      background: "var(--p1-soft)",
+                      borderColor: "var(--p1-border)",
+                      color: "var(--p1)",
+                    }
+                  : {
+                      background: "var(--surface-card)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }
+              }
             >
               {muted ? (
                 <VolumeX className="w-4 h-4" />
@@ -211,18 +254,38 @@ export default function RoomHeader({
 
         {/* Feedback Toast Pill */}
         {feedbackMsg && (
-          <div className="text-center text-[11px] font-extrabold text-[#FCEE0A] bg-[#FCEE0A]/10 border border-[#FCEE0A]/35 rounded-lg py-1 px-2 flex items-center justify-center gap-1">
+          <div
+            className="text-center text-[11px] font-extrabold border rounded-lg py-1 px-2 flex items-center justify-center gap-1"
+            style={{
+              background: "var(--accent-soft)",
+              borderColor: "var(--accent-border)",
+              color: "var(--accent)",
+            }}
+          >
             <Check className="w-3.5 h-3.5" />
             {feedbackMsg}
           </div>
         )}
 
         {/* Cumulative Scoreboard Strip */}
-        <div className="rounded-2xl bg-[#0E0E1F]/90 border border-white/10 p-2 space-y-2">
-          <div className="flex items-center justify-between px-1">
-            <div className="inline-flex items-center gap-1 text-[10px] font-extrabold text-[#98A2C3]">
-              <Trophy className="w-3 h-3 text-[#FCEE0A]" />
-              لوحة النقاط التراكمية
+        <div
+          className="rounded-2xl border p-2 space-y-2"
+          style={{
+            background: "var(--surface-card)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <div className="flex items-center justify-between px-1 gap-2">
+            <div
+              className="inline-flex items-center gap-1.5 text-[10px] font-extrabold"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <Trophy className="w-3 h-3" style={{ color: "var(--accent)" }} />
+              <span>لوحة النقاط</span>
+              <span>•</span>
+              <span style={{ color: "var(--text-primary)" }}>
+                {modeMeta.emoji} {modeMeta.shortTitle}
+              </span>
             </div>
 
             {/* Host-Only Reset Scores Button */}
@@ -232,10 +295,21 @@ export default function RoomHeader({
                 disabled={resettingScores}
                 onClick={handleResetScores}
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold border transition cursor-pointer ${
-                  confirmReset
-                    ? "bg-[#FF007F] border-[#FF007F] text-white animate-pulse"
-                    : "bg-[#06060E]/80 border-[#FF007F]/35 text-[#FF007F] hover:bg-[#FF007F]/15"
+                  confirmReset ? "animate-pulse" : ""
                 }`}
+                style={
+                  confirmReset
+                    ? {
+                        background: "var(--p1)",
+                        borderColor: "var(--p1)",
+                        color: "var(--p1-on)",
+                      }
+                    : {
+                        background: "var(--surface-input)",
+                        borderColor: "var(--p1-border)",
+                        color: "var(--p1)",
+                      }
+                }
               >
                 <RotateCcw className="w-3 h-3" />
                 {confirmReset ? "اضغط للتأكيد" : "تصفير النقاط"}
@@ -245,46 +319,90 @@ export default function RoomHeader({
 
           <div className="grid grid-cols-3 gap-2">
             {/* Host Cumulative Score */}
-            <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-[#06060E]/85 border border-[#FF007F]/40">
+            <div
+              className="flex items-center justify-between px-2.5 py-1.5 rounded-xl border"
+              style={{
+                background: "var(--surface-input)",
+                borderColor: "var(--p1-border)",
+              }}
+            >
               <div className="min-w-0">
-                <div className="text-[10px] font-bold text-[#FF007F]/90 truncate">
+                <div
+                  className="text-[10px] font-bold truncate"
+                  style={{ color: "var(--p1)" }}
+                >
                   P1 • المضيف
                 </div>
-                <div className="text-xs font-extrabold text-white truncate">
+                <div
+                  className="text-xs font-extrabold truncate"
+                  style={{ color: "var(--text-primary)" }}
+                >
                   {hostName}
                 </div>
               </div>
-              <span className="text-xl font-black text-[#FF007F] text-glow-pink tabular-nums mr-1">
+              <span
+                className="text-xl font-black text-glow-pink tabular-nums mr-1"
+                style={{ color: "var(--p1)" }}
+              >
                 {room.scores?.p1 ?? 0}
               </span>
             </div>
 
             {/* Match / Compatibility Counter */}
-            <div className="flex flex-col items-center justify-center px-2 py-1.5 rounded-xl bg-[#06060E]/85 border border-[#FCEE0A]/45">
-              <div className="flex items-center gap-1 text-[10px] font-bold text-[#FCEE0A]">
+            <div
+              className="flex flex-col items-center justify-center px-2 py-1.5 rounded-xl border"
+              style={{
+                background: "var(--surface-input)",
+                borderColor: "var(--accent-border)",
+              }}
+            >
+              <div
+                className="flex items-center gap-1 text-[10px] font-bold"
+                style={{ color: "var(--accent)" }}
+              >
                 <HeartHandshake className="w-3 h-3" />
                 التوافق
               </div>
-              <span className="text-xl font-black text-[#FCEE0A] text-glow-yellow tabular-nums leading-tight">
+              <span
+                className="text-xl font-black text-glow-yellow tabular-nums leading-tight"
+                style={{ color: "var(--accent)" }}
+              >
                 {room.scores?.matchCount ?? 0}
               </span>
             </div>
 
             {/* Guest Cumulative Score */}
-            <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-[#06060E]/85 border border-[#00F0FF]/40">
+            <div
+              className="flex items-center justify-between px-2.5 py-1.5 rounded-xl border"
+              style={{
+                background: "var(--surface-input)",
+                borderColor: "var(--p2-border)",
+              }}
+            >
               <div className="min-w-0">
-                <div className="text-[10px] font-bold text-[#00F0FF]/90 truncate">
+                <div
+                  className="text-[10px] font-bold truncate"
+                  style={{ color: "var(--p2)" }}
+                >
                   P2 • الضيف
                 </div>
                 <div
                   className={`text-xs font-extrabold truncate ${
-                    players.p2 ? "text-white" : "text-[#98A2C3] italic"
+                    players.p2 ? "" : "italic"
                   }`}
+                  style={{
+                    color: players.p2
+                      ? "var(--text-primary)"
+                      : "var(--text-muted)",
+                  }}
                 >
                   {guestName}
                 </div>
               </div>
-              <span className="text-xl font-black text-[#00F0FF] text-glow-cyan tabular-nums mr-1">
+              <span
+                className="text-xl font-black text-glow-cyan tabular-nums mr-1"
+                style={{ color: "var(--p2)" }}
+              >
                 {room.scores?.p2 ?? 0}
               </span>
             </div>

@@ -1,13 +1,18 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { RotateCcw, Sparkles, Trophy } from "lucide-react";
-import { MEMORY_SYMBOLS } from "@/lib/couplesData";
 import {
   flipMemoryCard,
   hostResetCurrentGame,
   resolveMemoryMismatch,
 } from "@/lib/gameService";
+import {
+  getModeContent,
+  MODE_CONTENT,
+  resolveRoomMode,
+  type ModeMemorySymbol,
+} from "@/lib/modeData";
 import {
   playNeonClick,
   playTurnChime,
@@ -23,7 +28,14 @@ interface MemoryGameProps {
   players: { p1: PlayerDoc | null; p2: PlayerDoc | null };
 }
 
-const SYMBOL_MAP = new Map(MEMORY_SYMBOLS.map((sym) => [sym.id, sym]));
+function getToneCssVars(tone: ModeMemorySymbol["tone"]): {
+  color: string;
+  glow: string;
+} {
+  if (tone === "p1") return { color: "var(--p1)", glow: "var(--p1-glow)" };
+  if (tone === "p2") return { color: "var(--p2)", glow: "var(--p2-glow)" };
+  return { color: "var(--accent)", glow: "var(--accent-glow)" };
+}
 
 export default function MemoryGame({
   roomCode,
@@ -33,6 +45,22 @@ export default function MemoryGame({
 }: MemoryGameProps) {
   const [submitting, setSubmitting] = useState(false);
   const mismatchTimerRef = useRef<number | null>(null);
+
+  const roomMode = resolveRoomMode(room.roomMode);
+
+  // Build symbol lookup prioritizing current roomMode with fallback to all modes
+  const symbolMap = useMemo(() => {
+    const map = new Map<string, ModeMemorySymbol>();
+    Object.values(MODE_CONTENT).forEach((pack) => {
+      pack.memorySymbols.forEach((sym) => {
+        if (!map.has(sym.id)) map.set(sym.id, sym);
+      });
+    });
+    getModeContent(roomMode).memorySymbols.forEach((sym) => {
+      map.set(sym.id, sym);
+    });
+    return map;
+  }, [roomMode]);
 
   const cards = room.gameState.cards ?? [];
   const meta = room.gameState.memoryMeta ?? {
@@ -76,7 +104,6 @@ export default function MemoryGame({
     };
   }, []);
 
-  // Safety fallback on Host so mismatched cards never stay stuck if a player refreshes mid-delay
   useEffect(() => {
     if (!isHost || !meta.isLocked || meta.flippedIndices.length !== 2) return;
     const [i1, i2] = meta.flippedIndices;
@@ -118,7 +145,7 @@ export default function MemoryGame({
     triggerHaptic("tap");
     setSubmitting(true);
     try {
-      await hostResetCurrentGame(roomCode, "memory", room.gameState);
+      await hostResetCurrentGame(roomCode, "memory", room.gameState, roomMode);
     } finally {
       setSubmitting(false);
     }
@@ -136,19 +163,31 @@ export default function MemoryGame({
       {/* Round Pair Scores */}
       <div className="grid grid-cols-2 gap-2.5">
         <div className="cyber-card-pink rounded-2xl px-3.5 py-2.5 flex items-center justify-between">
-          <div className="text-xs font-bold text-[#FF007F] truncate">
+          <div
+            className="text-xs font-bold truncate"
+            style={{ color: "var(--p1)" }}
+          >
             تطابقات {hostName}
           </div>
-          <span className="text-xl font-black text-[#FF007F] text-glow-pink tabular-nums">
+          <span
+            className="text-xl font-black text-glow-pink tabular-nums"
+            style={{ color: "var(--p1)" }}
+          >
             {meta.memoryScores.p1}
           </span>
         </div>
 
         <div className="cyber-card rounded-2xl px-3.5 py-2.5 flex items-center justify-between">
-          <div className="text-xs font-bold text-[#00F0FF] truncate">
+          <div
+            className="text-xs font-bold truncate"
+            style={{ color: "var(--p2)" }}
+          >
             تطابقات {guestName}
           </div>
-          <span className="text-xl font-black text-[#00F0FF] text-glow-cyan tabular-nums">
+          <span
+            className="text-xl font-black text-glow-cyan tabular-nums"
+            style={{ color: "var(--p2)" }}
+          >
             {meta.memoryScores.p2}
           </span>
         </div>
@@ -157,14 +196,27 @@ export default function MemoryGame({
       {/* Turn / Status Banner */}
       <div
         className={`rounded-2xl px-4 py-3 text-center border font-extrabold text-sm ${
-          meta.winner
-            ? "bg-[#FCEE0A]/15 border-[#FCEE0A]/60 text-[#FCEE0A] glow-yellow"
-            : meta.isLocked
-              ? "bg-[#FCEE0A]/10 border-[#FCEE0A]/40 text-[#FCEE0A]"
-              : room.currentTurn === "p1"
-                ? "bg-[#FF007F]/15 border-[#FF007F]/50 text-[#FF007F]"
-                : "bg-[#00F0FF]/15 border-[#00F0FF]/50 text-[#00F0FF]"
+          meta.winner ? "glow-yellow" : ""
         }`}
+        style={
+          meta.winner || meta.isLocked
+            ? {
+                background: "var(--accent-soft)",
+                borderColor: "var(--accent-border)",
+                color: "var(--accent)",
+              }
+            : room.currentTurn === "p1"
+              ? {
+                  background: "var(--p1-soft)",
+                  borderColor: "var(--p1-border)",
+                  color: "var(--p1)",
+                }
+              : {
+                  background: "var(--p2-soft)",
+                  borderColor: "var(--p2-border)",
+                  color: "var(--p2)",
+                }
+        }
       >
         {winnerText ? (
           <span className="inline-flex items-center gap-2 text-base">
@@ -187,23 +239,43 @@ export default function MemoryGame({
         )}
       </div>
 
-      {/* 4x4 Neon Memory Grid (Synced from gameState.cards) */}
+      {/* 4x4 Theme-Adaptive Memory Grid */}
       <div className="cyber-card rounded-3xl p-3.5">
         <div className="grid grid-cols-4 gap-2.5" dir="ltr">
           {cards.map((card, idx) => {
-            const sym = SYMBOL_MAP.get(card.symbolId);
+            const sym = symbolMap.get(card.symbolId);
             const revealed = card.isFlipped || card.isMatched;
             const clickable = isMyTurn && !revealed && !submitting;
 
-            const borderStyle = card.isMatched
+            const cardStyle: React.CSSProperties = card.isMatched
               ? card.matchedBy === "p1"
-                ? "border-[#FF007F] bg-[#FF007F]/20 shadow-[0_0_16px_rgba(255,0,127,0.3)]"
-                : "border-[#00F0FF] bg-[#00F0FF]/20 shadow-[0_0_16px_rgba(0,240,255,0.3)]"
+                ? {
+                    borderColor: "var(--p1)",
+                    background: "var(--p1-soft)",
+                    boxShadow: "0 0 14px var(--p1-glow)",
+                  }
+                : {
+                    borderColor: "var(--p2)",
+                    background: "var(--p2-soft)",
+                    boxShadow: "0 0 14px var(--p2-glow)",
+                  }
               : revealed
-                ? "border-[#FCEE0A] bg-[#0E0E1F] shadow-[0_0_16px_rgba(252,238,10,0.3)]"
+                ? {
+                    borderColor: "var(--accent)",
+                    background: "var(--surface-card)",
+                    boxShadow: "0 0 14px var(--accent-glow)",
+                  }
                 : clickable
-                  ? "border-[#00F0FF]/35 bg-[#06060E]/90 hover:border-[#00F0FF] hover:bg-[#00F0FF]/10 active:scale-95 cursor-pointer"
-                  : "border-white/10 bg-[#06060E]/75 cursor-default";
+                  ? {
+                      borderColor: "var(--p2-border)",
+                      background: "var(--surface-input)",
+                    }
+                  : {
+                      borderColor: "var(--border-subtle)",
+                      background: "var(--surface-input)",
+                    };
+
+            const toneVars = sym ? getToneCssVars(sym.tone) : null;
 
             return (
               <button
@@ -214,25 +286,35 @@ export default function MemoryGame({
                 aria-label={
                   revealed && sym ? sym.label : `بطاقة مغلقة ${idx + 1}`
                 }
-                className={`aspect-square rounded-2xl border-2 flex flex-col items-center justify-center transition-all duration-200 select-none ${borderStyle}`}
+                style={cardStyle}
+                className={`aspect-square rounded-2xl border-2 flex flex-col items-center justify-center transition-all duration-200 select-none ${
+                  clickable
+                    ? "hover:scale-[1.03] active:scale-95 cursor-pointer"
+                    : "cursor-default"
+                }`}
               >
-                {revealed && sym ? (
+                {revealed && sym && toneVars ? (
                   <>
                     <span
                       className="text-3xl sm:text-4xl leading-none font-black"
                       style={{
-                        color: sym.color,
-                        textShadow: `0 0 14px ${sym.glow}`,
+                        color: toneVars.color,
                       }}
                     >
                       {sym.glyph}
                     </span>
-                    <span className="mt-1 text-[10px] font-bold text-white/80">
+                    <span
+                      className="mt-1 text-[10px] font-bold"
+                      style={{ color: "var(--text-primary)" }}
+                    >
                       {sym.label}
                     </span>
                   </>
                 ) : (
-                  <Sparkles className="w-5 h-5 text-[#00F0FF]/40" />
+                  <Sparkles
+                    className="w-5 h-5 opacity-50"
+                    style={{ color: "var(--p2)" }}
+                  />
                 )}
               </button>
             );
@@ -246,7 +328,11 @@ export default function MemoryGame({
           type="button"
           onClick={handleRestart}
           disabled={submitting}
-          className="w-full py-3.5 px-4 rounded-2xl bg-[#00F0FF] text-[#06060E] font-black text-base flex items-center justify-center gap-2 glow-cyan hover:brightness-110 active:scale-[0.98] transition cursor-pointer"
+          className="w-full py-3.5 px-4 rounded-2xl font-black text-base flex items-center justify-center gap-2 glow-cyan hover:brightness-110 active:scale-[0.98] transition cursor-pointer"
+          style={{
+            background: "var(--p2)",
+            color: "var(--p2-on)",
+          }}
         >
           <RotateCcw className="w-5 h-5" />
           خلط بطاقات جديدة (جولة ثانية)

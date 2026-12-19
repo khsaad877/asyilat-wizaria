@@ -3,19 +3,23 @@
 import React, { useState } from "react";
 import { Check, Copy, MessageCircle, Radio, Share2 } from "lucide-react";
 import { playNeonClick, triggerHaptic } from "@/lib/soundEffects";
+import { getModeMeta } from "@/lib/themes";
+import type { RoomMode } from "@/lib/types";
 
 interface WaitingLobbyProps {
   roomCode: string;
   hostName: string;
+  roomMode: RoomMode;
 }
 
 export default function WaitingLobby({
   roomCode,
   hostName,
+  roomMode,
 }: WaitingLobbyProps) {
   const [copied, setCopied] = useState<"code" | "link" | null>(null);
+  const modeMeta = getModeMeta(roomMode);
 
-  // Direct link with ?room=CODE so opening on Guest's device auto-fills the code
   const getShareUrl = () => {
     if (typeof window === "undefined") return `/?room=${roomCode}`;
     return `${window.location.origin}/?room=${roomCode}`;
@@ -44,11 +48,14 @@ export default function WaitingLobby({
     triggerHaptic("tap");
     const shareUrl = getShareUrl();
 
-    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+    if (
+      typeof navigator !== "undefined" &&
+      typeof navigator.share === "function"
+    ) {
       try {
         await navigator.share({
-          title: "أسئلة وزارية ⚡",
-          text: `فتحت لنا غرفة في "أسئلة وزارية"! رقم الغرفة: ${roomCode}`,
+          title: `أسئلة وزارية — ${modeMeta.title} ${modeMeta.emoji}`,
+          text: `فتحت لنا غرفة في "أسئلة وزارية" (${modeMeta.title})! رقم الغرفة: ${roomCode}`,
           url: shareUrl,
         });
         return;
@@ -68,7 +75,7 @@ export default function WaitingLobby({
   const handleWhatsApp = () => {
     playNeonClick();
     const shareUrl = getShareUrl();
-    const message = `⚡ أهلاً! فتحت لنا غرفة في لعبة "أسئلة وزارية"\n🔑 رقم الضيف: ${roomCode}\n🔗 ادخل مباشرة (يتعبأ الرقم تلقائياً):\n${shareUrl}`;
+    const message = `${modeMeta.emoji} أهلاً! فتحت لنا غرفة في "أسئلة وزارية" (${modeMeta.title})\n🔑 رقم الضيف: ${roomCode}\n🔗 ادخل مباشرة (يتعبأ الرقم تلقائياً):\n${shareUrl}`;
     window.open(
       `https://wa.me/?text=${encodeURIComponent(message)}`,
       "_blank",
@@ -80,30 +87,56 @@ export default function WaitingLobby({
     <div className="w-full max-w-lg mx-auto px-4 py-6 pb-24">
       <div className="cyber-card-pink rounded-3xl p-6 text-center space-y-6 relative overflow-hidden">
         {/* Top live status */}
-        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#FF007F]/15 border border-[#FF007F]/45 text-[#FF007F] text-xs font-extrabold">
+        <div
+          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-xs font-extrabold"
+          style={{
+            background: "var(--p1-soft)",
+            borderColor: "var(--p1-border)",
+            color: "var(--p1)",
+          }}
+        >
           <Radio className="w-4 h-4 animate-pulse" />
-          الغرفة جاهزة • بانتظار دخول الضيف
+          {modeMeta.emoji} {modeMeta.title} • بانتظار دخول الضيف
         </div>
 
         <div className="space-y-2">
-          <h2 className="text-2xl font-black text-white">
+          <h2
+            className="text-2xl font-black"
+            style={{ color: "var(--text-primary)" }}
+          >
             حياك الله يا {hostName} 👋
           </h2>
-          <p className="text-sm text-[#98A2C3] leading-relaxed">
+          <p
+            className="text-sm leading-relaxed"
+            style={{ color: "var(--text-muted)" }}
+          >
             شارك الرابط المباشر أو{" "}
-            <span className="text-[#FCEE0A] font-bold">رقم الضيف</span> مع شريكك،
-            وسيتعبأ كود الغرفة تلقائياً عنده فور فتح الرابط!
+            <span className="font-bold" style={{ color: "var(--accent)" }}>
+              رقم الضيف
+            </span>{" "}
+            مع الطرف الثاني، وسيتعبأ كود الغرفة وثيم القسم تلقائياً عند فتح
+            الرابط!
           </p>
         </div>
 
-        {/* Big Cyber Yellow Room Code Display */}
-        <div className="py-5 px-4 rounded-2xl bg-[#06060E]/90 border-2 border-[#FCEE0A]/60 shadow-[0_0_30px_rgba(252,238,10,0.16)]">
-          <div className="text-xs font-bold text-[#98A2C3] mb-1">
+        {/* Big Room Code Display */}
+        <div
+          className="py-5 px-4 rounded-2xl border-2 glow-yellow"
+          style={{
+            background: "var(--surface-input)",
+            borderColor: "var(--accent-border)",
+          }}
+        >
+          <div
+            className="text-xs font-bold mb-1"
+            style={{ color: "var(--text-muted)" }}
+          >
             رقم الضيف (كود الغرفة)
           </div>
           <div
             dir="ltr"
-            className="text-5xl sm:text-6xl font-black tracking-[0.28em] text-[#FCEE0A] text-glow-yellow tabular-nums select-all"
+            className="text-5xl sm:text-6xl font-black tracking-[0.28em] text-glow-yellow tabular-nums select-all"
+            style={{ color: "var(--accent)" }}
           >
             {roomCode}
           </div>
@@ -114,7 +147,11 @@ export default function WaitingLobby({
           <button
             type="button"
             onClick={handleShareLink}
-            className="w-full py-3.5 px-4 rounded-2xl bg-[#00F0FF] text-[#06060E] font-black text-base flex items-center justify-center gap-2 glow-cyan hover:brightness-110 active:scale-[0.98] transition cursor-pointer"
+            className="w-full py-3.5 px-4 rounded-2xl font-black text-base flex items-center justify-center gap-2 glow-cyan hover:brightness-110 active:scale-[0.98] transition cursor-pointer"
+            style={{
+              background: "var(--p2)",
+              color: "var(--p2-on)",
+            }}
           >
             {copied === "link" ? (
               <>
@@ -133,7 +170,12 @@ export default function WaitingLobby({
             <button
               type="button"
               onClick={handleWhatsApp}
-              className="py-3 px-3 rounded-xl bg-[#0E0E1F] border border-[#00F0FF]/45 text-[#00F0FF] font-bold text-sm flex items-center justify-center gap-1.5 hover:bg-[#00F0FF]/10 active:scale-95 transition cursor-pointer"
+              className="py-3 px-3 rounded-xl border font-bold text-sm flex items-center justify-center gap-1.5 active:scale-95 transition cursor-pointer"
+              style={{
+                background: "var(--surface-input)",
+                borderColor: "var(--p2-border)",
+                color: "var(--p2)",
+              }}
             >
               <MessageCircle className="w-4 h-4" />
               إرسال واتساب
@@ -142,7 +184,12 @@ export default function WaitingLobby({
             <button
               type="button"
               onClick={handleCopyCode}
-              className="py-3 px-3 rounded-xl bg-[#0E0E1F] border border-[#FCEE0A]/45 text-[#FCEE0A] font-bold text-sm flex items-center justify-center gap-1.5 hover:bg-[#FCEE0A]/10 active:scale-95 transition cursor-pointer"
+              className="py-3 px-3 rounded-xl border font-bold text-sm flex items-center justify-center gap-1.5 active:scale-95 transition cursor-pointer"
+              style={{
+                background: "var(--surface-input)",
+                borderColor: "var(--accent-border)",
+                color: "var(--accent)",
+              }}
             >
               {copied === "code" ? (
                 <>
@@ -160,10 +207,22 @@ export default function WaitingLobby({
         </div>
 
         {/* Animated waiting dots */}
-        <div className="pt-2 flex items-center justify-center gap-2 text-xs text-[#98A2C3]">
-          <span className="w-2 h-2 rounded-full bg-[#FF007F] animate-bounce [animation-delay:-0.3s]" />
-          <span className="w-2 h-2 rounded-full bg-[#00F0FF] animate-bounce [animation-delay:-0.15s]" />
-          <span className="w-2 h-2 rounded-full bg-[#FCEE0A] animate-bounce" />
+        <div
+          className="pt-2 flex items-center justify-center gap-2 text-xs"
+          style={{ color: "var(--text-muted)" }}
+        >
+          <span
+            className="w-2 h-2 rounded-full animate-bounce [animation-delay:-0.3s]"
+            style={{ background: "var(--p1)" }}
+          />
+          <span
+            className="w-2 h-2 rounded-full animate-bounce [animation-delay:-0.15s]"
+            style={{ background: "var(--p2)" }}
+          />
+          <span
+            className="w-2 h-2 rounded-full animate-bounce"
+            style={{ background: "var(--accent)" }}
+          />
           <span className="mr-1">الاتصال اللحظي مفعّل...</span>
         </div>
       </div>

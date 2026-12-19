@@ -24,7 +24,10 @@ function computeDisplaySeconds(
 ): number {
   if (!timer.enabled) return timer.durationSec;
   if (!timer.isRunning || timer.startedAtMs === null || nowMs === null) {
-    return Math.max(0, Math.min(timer.durationSec, Math.ceil(timer.remainingSec)));
+    return Math.max(
+      0,
+      Math.min(timer.durationSec, Math.ceil(timer.remainingSec))
+    );
   }
   const elapsedSec = Math.max(0, (nowMs - timer.startedAtMs) / 1000);
   const left = timer.remainingSec - elapsedSec;
@@ -63,7 +66,6 @@ export default function RoundTimer({
     ? computeDisplaySeconds({ ...effectiveTimer, isRunning: false }, nowMs)
     : computeDisplaySeconds(effectiveTimer, nowMs);
 
-  // Audio ticks for last 5 seconds & expiration buzz
   useEffect(() => {
     if (!effectiveTimer.enabled || !effectiveTimer.isRunning || roundCompleted) {
       lastTickSecRef.current = null;
@@ -175,7 +177,6 @@ export default function RoundTimer({
     });
   };
 
-  // If Guest and timer is disabled, hide cleanly to keep interface minimal
   if (!isHost && !effectiveTimer.enabled) {
     return null;
   }
@@ -194,25 +195,35 @@ export default function RoundTimer({
 
   return (
     <div
-      className={`rounded-2xl p-3 border transition-colors ${
-        isExpired
-          ? "bg-[#FF007F]/15 border-[#FF007F]/65 shadow-[0_0_18px_rgba(255,0,127,0.28)]"
-          : isUrgent
-            ? "bg-[#FF007F]/10 border-[#FF007F]/50"
-            : "bg-[#0E0E1F]/90 border-[#00F0FF]/25"
-      }`}
+      className="rounded-2xl p-3 border transition-colors"
+      style={{
+        background: isExpired || isUrgent ? "var(--p1-soft)" : "var(--surface-card)",
+        borderColor: isExpired || isUrgent ? "var(--p1-border)" : "var(--p2-border)",
+      }}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {/* Left: Timer Status & Countdown */}
         <div className="flex items-center gap-2">
           <span
-            className={`w-8 h-8 rounded-xl border flex items-center justify-center ${
+            className="w-8 h-8 rounded-xl border flex items-center justify-center"
+            style={
               !effectiveTimer.enabled
-                ? "bg-white/5 border-white/15 text-[#98A2C3]"
+                ? {
+                    background: "var(--surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-muted)",
+                  }
                 : isExpired || isUrgent
-                  ? "bg-[#FF007F]/20 border-[#FF007F]/60 text-[#FF007F]"
-                  : "bg-[#FCEE0A]/15 border-[#FCEE0A]/50 text-[#FCEE0A]"
-            }`}
+                  ? {
+                      background: "var(--p1-soft)",
+                      borderColor: "var(--p1-border)",
+                      color: "var(--p1)",
+                    }
+                  : {
+                      background: "var(--accent-soft)",
+                      borderColor: "var(--accent-border)",
+                      color: "var(--accent)",
+                    }
+            }
           >
             {effectiveTimer.enabled ? (
               <Timer className="w-4 h-4" />
@@ -222,7 +233,10 @@ export default function RoundTimer({
           </span>
 
           <div>
-            <div className="text-[11px] font-bold text-[#98A2C3]">
+            <div
+              className="text-[11px] font-bold"
+              style={{ color: "var(--text-muted)" }}
+            >
               مؤقت الجولة{" "}
               {effectiveTimer.enabled
                 ? `(${effectiveTimer.durationSec} ث)`
@@ -231,14 +245,15 @@ export default function RoundTimer({
             {effectiveTimer.enabled && (
               <div
                 className={`text-sm font-black tabular-nums ${
-                  roundCompleted
-                    ? "text-[#00F0FF]"
-                    : isExpired
-                      ? "text-[#FF007F] animate-pulse"
-                      : isUrgent
-                        ? "text-[#FF007F]"
-                        : "text-[#FCEE0A] text-glow-yellow"
+                  isExpired ? "animate-pulse" : ""
                 }`}
+                style={{
+                  color: roundCompleted
+                    ? "var(--p2)"
+                    : isExpired || isUrgent
+                      ? "var(--p1)"
+                      : "var(--accent)",
+                }}
               >
                 {roundCompleted
                   ? "اكتملت الإجابات ✓"
@@ -250,7 +265,7 @@ export default function RoundTimer({
           </div>
         </div>
 
-        {/* Right: Host Controls ONLY */}
+        {/* Host Controls ONLY */}
         {isHost && (
           <div className="flex items-center gap-1.5">
             {effectiveTimer.enabled && (
@@ -262,11 +277,20 @@ export default function RoundTimer({
                     disabled={updating}
                     data-duration={dur}
                     onClick={handleDurationClick}
-                    className={`px-2 py-1 rounded-lg text-[11px] font-black border transition cursor-pointer tabular-nums ${
+                    className="px-2 py-1 rounded-lg text-[11px] font-black border transition cursor-pointer tabular-nums"
+                    style={
                       effectiveTimer.durationSec === dur
-                        ? "bg-[#FCEE0A] text-[#06060E] border-[#FCEE0A]"
-                        : "bg-[#06060E]/80 text-[#98A2C3] border-white/15 hover:text-white"
-                    }`}
+                        ? {
+                            background: "var(--accent)",
+                            color: "var(--accent-on)",
+                            borderColor: "var(--accent)",
+                          }
+                        : {
+                            background: "var(--surface-input)",
+                            color: "var(--text-muted)",
+                            borderColor: "var(--border-subtle)",
+                          }
+                    }
                   >
                     {dur}ث
                   </button>
@@ -280,7 +304,12 @@ export default function RoundTimer({
                     title={
                       effectiveTimer.isRunning ? "إيقاف مؤقت" : "تشغيل المؤقت"
                     }
-                    className="p-1.5 rounded-lg bg-[#00F0FF]/15 border border-[#00F0FF]/50 text-[#00F0FF] hover:bg-[#00F0FF]/25 active:scale-95 transition cursor-pointer"
+                    className="p-1.5 rounded-lg border active:scale-95 transition cursor-pointer"
+                    style={{
+                      background: "var(--p2-soft)",
+                      borderColor: "var(--p2-border)",
+                      color: "var(--p2)",
+                    }}
                   >
                     {effectiveTimer.isRunning ? (
                       <Pause className="w-3.5 h-3.5" />
@@ -295,7 +324,12 @@ export default function RoundTimer({
                   disabled={updating}
                   onClick={handleReset}
                   title="إعادة المؤقت"
-                  className="p-1.5 rounded-lg bg-white/5 border border-white/15 text-[#F5F7FF] hover:bg-white/10 active:scale-95 transition cursor-pointer"
+                  className="p-1.5 rounded-lg border active:scale-95 transition cursor-pointer"
+                  style={{
+                    background: "var(--surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                 </button>
@@ -306,11 +340,20 @@ export default function RoundTimer({
               type="button"
               disabled={updating}
               onClick={handleToggleEnabled}
-              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold border transition cursor-pointer ${
+              className="px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold border transition cursor-pointer"
+              style={
                 effectiveTimer.enabled
-                  ? "bg-[#FF007F]/15 border-[#FF007F]/50 text-[#FF007F] hover:bg-[#FF007F]/25"
-                  : "bg-[#00F0FF]/15 border-[#00F0FF]/50 text-[#00F0FF] hover:bg-[#00F0FF]/25"
-              }`}
+                  ? {
+                      background: "var(--p1-soft)",
+                      borderColor: "var(--p1-border)",
+                      color: "var(--p1)",
+                    }
+                  : {
+                      background: "var(--p2-soft)",
+                      borderColor: "var(--p2-border)",
+                      color: "var(--p2)",
+                    }
+              }
             >
               {effectiveTimer.enabled ? "إيقاف المؤقت" : "تفعيل مؤقت"}
             </button>
@@ -318,16 +361,24 @@ export default function RoundTimer({
         )}
       </div>
 
-      {/* Live Neon Progress Bar */}
+      {/* Live Progress Bar */}
       {effectiveTimer.enabled && !roundCompleted && (
-        <div className="mt-2.5 h-1.5 w-full rounded-full bg-[#06060E] overflow-hidden border border-white/10">
+        <div
+          className="mt-2.5 h-1.5 w-full rounded-full overflow-hidden border"
+          style={{
+            background: "var(--surface-input)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
           <div
-            style={{ width: `${progressPercent}%` }}
-            className={`h-full transition-all duration-200 rounded-full ${
-              isExpired || isUrgent
-                ? "bg-[#FF007F] shadow-[0_0_10px_#FF007F]"
-                : "bg-gradient-to-l from-[#FCEE0A] to-[#00F0FF]"
-            }`}
+            style={{
+              width: `${progressPercent}%`,
+              background:
+                isExpired || isUrgent
+                  ? "var(--p1)"
+                  : "linear-gradient(270deg, var(--accent), var(--p2))",
+            }}
+            className="h-full transition-all duration-200 rounded-full"
           />
         </div>
       )}

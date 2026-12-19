@@ -40,7 +40,6 @@ export default function TruthDareGame({
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const touchStartX = useRef<number | null>(null);
 
-  // Feature 6: Custom Truth/Dare creator state
   const [showAddForm, setShowAddForm] = useState(false);
   const [customType, setCustomType] = useState<"truth" | "dare">("truth");
   const [customText, setCustomText] = useState("");
@@ -59,8 +58,6 @@ export default function TruthDareGame({
   };
 
   const customCards = room.gameState.customTruthDare ?? [];
-
-  // Persisted inside Firestore at gameState.skipsLeft so refresh NEVER resets it
   const skipsLeft = room.gameState.skipsLeft ?? { p1: 2, p2: 2 };
   const mySkipsLeft = skipsLeft[myRole] ?? 0;
 
@@ -140,7 +137,6 @@ export default function TruthDareGame({
     }
   };
 
-  // Touch swipe support on the active card: swipe right -> complete, swipe left -> skip
   const handleTouchStart = (e: React.TouchEvent) => {
     if (!isMyTurn || td.cardStatus !== "revealed") return;
     touchStartX.current = e.touches[0].clientX;
@@ -167,22 +163,42 @@ export default function TruthDareGame({
 
   return (
     <div className="space-y-4">
-      {/* Persisted Skips Counter for Both Players */}
+      {/* Persisted Skips Counter */}
       <div className="grid grid-cols-2 gap-2.5">
         <div className="cyber-card-pink rounded-2xl px-3.5 py-2.5 flex items-center justify-between">
-          <div className="text-xs font-bold text-[#FF007F] truncate">
+          <div
+            className="text-xs font-bold truncate"
+            style={{ color: "var(--p1)" }}
+          >
             تخطّيات {hostName}
           </div>
-          <span className="px-2 py-0.5 rounded-lg bg-[#FF007F]/15 border border-[#FF007F]/45 text-sm font-black text-[#FCEE0A] tabular-nums">
+          <span
+            className="px-2 py-0.5 rounded-lg border text-sm font-black tabular-nums"
+            style={{
+              background: "var(--p1-soft)",
+              borderColor: "var(--p1-border)",
+              color: "var(--accent)",
+            }}
+          >
             {skipsLeft.p1} / 2
           </span>
         </div>
 
         <div className="cyber-card rounded-2xl px-3.5 py-2.5 flex items-center justify-between">
-          <div className="text-xs font-bold text-[#00F0FF] truncate">
+          <div
+            className="text-xs font-bold truncate"
+            style={{ color: "var(--p2)" }}
+          >
             تخطّيات {guestName}
           </div>
-          <span className="px-2 py-0.5 rounded-lg bg-[#00F0FF]/15 border border-[#00F0FF]/45 text-sm font-black text-[#FCEE0A] tabular-nums">
+          <span
+            className="px-2 py-0.5 rounded-lg border text-sm font-black tabular-nums"
+            style={{
+              background: "var(--p2-soft)",
+              borderColor: "var(--p2-border)",
+              color: "var(--accent)",
+            }}
+          >
             {skipsLeft.p2} / 2
           </span>
         </div>
@@ -190,11 +206,20 @@ export default function TruthDareGame({
 
       {/* Turn Indicator */}
       <div
-        className={`rounded-2xl px-4 py-3 text-center border text-sm font-extrabold ${
+        className="rounded-2xl px-4 py-3 text-center border text-sm font-extrabold"
+        style={
           room.currentTurn === "p1"
-            ? "bg-[#FF007F]/15 border-[#FF007F]/50 text-[#FF007F]"
-            : "bg-[#00F0FF]/15 border-[#00F0FF]/50 text-[#00F0FF]"
-        }`}
+            ? {
+                background: "var(--p1-soft)",
+                borderColor: "var(--p1-border)",
+                color: "var(--p1)",
+              }
+            : {
+                background: "var(--p2-soft)",
+                borderColor: "var(--p2-border)",
+                color: "var(--p2)",
+              }
+        }
       >
         {isMyTurn
           ? "⚡ دورك الآن! اختر بطاقة صراحة أو تحدٍ خفيف"
@@ -202,7 +227,14 @@ export default function TruthDareGame({
       </div>
 
       {td.lastActionNote && (
-        <div className="text-center text-xs font-bold text-[#FCEE0A] bg-[#FCEE0A]/10 border border-[#FCEE0A]/30 rounded-xl py-1.5 px-3">
+        <div
+          className="text-center text-xs font-bold border rounded-xl py-1.5 px-3"
+          style={{
+            background: "var(--accent-soft)",
+            borderColor: "var(--accent-border)",
+            color: "var(--accent)",
+          }}
+        >
           {td.lastActionNote}
         </div>
       )}
@@ -216,16 +248,26 @@ export default function TruthDareGame({
                 type="button"
                 disabled={submitting}
                 onClick={() => handleDraw("truth")}
-                className="cyber-card rounded-3xl p-6 text-center space-y-3 hover:bg-[#00F0FF]/15 active:scale-[0.97] transition cursor-pointer"
+                className="cyber-card rounded-3xl p-6 text-center space-y-3 hover:scale-[1.02] active:scale-[0.97] transition cursor-pointer"
               >
-                <div className="w-14 h-14 mx-auto rounded-2xl bg-[#00F0FF]/15 border border-[#00F0FF]/50 flex items-center justify-center text-[#00F0FF]">
+                <div
+                  className="w-14 h-14 mx-auto rounded-2xl border flex items-center justify-center"
+                  style={{
+                    background: "var(--p2-soft)",
+                    borderColor: "var(--p2-border)",
+                    color: "var(--p2)",
+                  }}
+                >
                   <MessageSquareHeart className="w-7 h-7" />
                 </div>
-                <div className="text-xl font-black text-[#00F0FF] text-glow-cyan">
+                <div
+                  className="text-xl font-black text-glow-cyan"
+                  style={{ color: "var(--p2)" }}
+                >
                   صراحة
                 </div>
-                <p className="text-xs text-[#98A2C3]">
-                  سؤال لطيف وعميق من القلب
+                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                  سؤال لطيف وممتع من القلب
                 </p>
               </button>
 
@@ -233,26 +275,42 @@ export default function TruthDareGame({
                 type="button"
                 disabled={submitting}
                 onClick={() => handleDraw("dare")}
-                className="cyber-card-pink rounded-3xl p-6 text-center space-y-3 hover:bg-[#FF007F]/15 active:scale-[0.97] transition cursor-pointer"
+                className="cyber-card-pink rounded-3xl p-6 text-center space-y-3 hover:scale-[1.02] active:scale-[0.97] transition cursor-pointer"
               >
-                <div className="w-14 h-14 mx-auto rounded-2xl bg-[#FF007F]/15 border border-[#FF007F]/50 flex items-center justify-center text-[#FF007F]">
+                <div
+                  className="w-14 h-14 mx-auto rounded-2xl border flex items-center justify-center"
+                  style={{
+                    background: "var(--p1-soft)",
+                    borderColor: "var(--p1-border)",
+                    color: "var(--p1)",
+                  }}
+                >
                   <Flame className="w-7 h-7" />
                 </div>
-                <div className="text-xl font-black text-[#FF007F] text-glow-pink">
+                <div
+                  className="text-xl font-black text-glow-pink"
+                  style={{ color: "var(--p1)" }}
+                >
                   تحدّي
                 </div>
-                <p className="text-xs text-[#98A2C3]">
+                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
                   مهمة خفيفة ومضحكة فوراً
                 </p>
               </button>
             </div>
           ) : (
             <div className="cyber-card rounded-3xl p-8 text-center space-y-2">
-              <Sparkles className="w-8 h-8 mx-auto text-[#FCEE0A] animate-pulse" />
-              <div className="text-base font-black text-white">
+              <Sparkles
+                className="w-8 h-8 mx-auto animate-pulse"
+                style={{ color: "var(--accent)" }}
+              />
+              <div
+                className="text-base font-black"
+                style={{ color: "var(--text-primary)" }}
+              >
                 {activePlayerName} يختار بين الصراحة والتحدي...
               </div>
-              <p className="text-xs text-[#98A2C3]">
+              <p className="text-xs" style={{ color: "var(--text-muted)" }}>
                 ستظهر البطاقة على شاشتكما معاً بمجرد السحب
               </p>
             </div>
@@ -276,11 +334,20 @@ export default function TruthDareGame({
           >
             <div className="flex flex-wrap items-center justify-center gap-2">
               <span
-                className={`px-3.5 py-1 rounded-full text-xs font-extrabold border ${
+                className="px-3.5 py-1 rounded-full text-xs font-extrabold border"
+                style={
                   td.selectedType === "dare"
-                    ? "bg-[#FF007F]/20 border-[#FF007F]/60 text-[#FF007F]"
-                    : "bg-[#00F0FF]/20 border-[#00F0FF]/60 text-[#00F0FF]"
-                }`}
+                    ? {
+                        background: "var(--p1-soft)",
+                        borderColor: "var(--p1-border)",
+                        color: "var(--p1)",
+                      }
+                    : {
+                        background: "var(--p2-soft)",
+                        borderColor: "var(--p2-border)",
+                        color: "var(--p2)",
+                      }
+                }
               >
                 {td.selectedType === "dare"
                   ? `🔥 بطاقة تحدٍ لـ ${activePlayerName}`
@@ -288,18 +355,28 @@ export default function TruthDareGame({
               </span>
 
               {td.cardAuthorName && (
-                <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-[#FCEE0A]/15 border border-[#FCEE0A]/50 text-[#FCEE0A]">
+                <span
+                  className="px-2.5 py-1 rounded-full text-[11px] font-extrabold border"
+                  style={{
+                    background: "var(--accent-soft)",
+                    borderColor: "var(--accent-border)",
+                    color: "var(--accent)",
+                  }}
+                >
                   ✨ خاصة من {td.cardAuthorName}
                 </span>
               )}
             </div>
 
-            <p className="text-xl sm:text-2xl font-black text-white leading-relaxed">
+            <p
+              className="text-xl sm:text-2xl font-black leading-relaxed"
+              style={{ color: "var(--text-primary)" }}
+            >
               {td.cardText}
             </p>
 
             {isMyTurn && (
-              <p className="text-[11px] text-[#98A2C3]">
+              <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
                 اسحب البطاقة يميناً للتنفيذ أو يساراً للتخطي — أو استخدم الأزرار
                 بالأسفل
               </p>
@@ -312,7 +389,11 @@ export default function TruthDareGame({
                 type="button"
                 disabled={submitting}
                 onClick={handleComplete}
-                className="py-3.5 px-4 rounded-2xl bg-[#00F0FF] text-[#06060E] font-black text-sm flex items-center justify-center gap-1.5 glow-cyan hover:brightness-110 active:scale-95 transition cursor-pointer"
+                className="py-3.5 px-4 rounded-2xl font-black text-sm flex items-center justify-center gap-1.5 glow-cyan hover:brightness-110 active:scale-95 transition cursor-pointer"
+                style={{
+                  background: "var(--p2)",
+                  color: "var(--p2-on)",
+                }}
               >
                 <Check className="w-5 h-5" />
                 تم التنفيذ (+1)
@@ -324,9 +405,22 @@ export default function TruthDareGame({
                 onClick={handleSkip}
                 className={`py-3.5 px-4 rounded-2xl font-black text-sm flex items-center justify-center gap-1.5 border transition ${
                   mySkipsLeft > 0
-                    ? "bg-[#FF007F]/15 border-[#FF007F]/60 text-[#FF007F] hover:bg-[#FF007F]/25 active:scale-95 cursor-pointer"
-                    : "bg-white/5 border-white/10 text-[#98A2C3]/50 cursor-not-allowed"
+                    ? "active:scale-95 cursor-pointer"
+                    : "opacity-45 cursor-not-allowed"
                 }`}
+                style={
+                  mySkipsLeft > 0
+                    ? {
+                        background: "var(--p1-soft)",
+                        borderColor: "var(--p1-border)",
+                        color: "var(--p1)",
+                      }
+                    : {
+                        background: "var(--surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-muted)",
+                      }
+                }
               >
                 <SkipForward className="w-4 h-4" />
                 {mySkipsLeft > 0
@@ -335,17 +429,27 @@ export default function TruthDareGame({
               </button>
             </div>
           ) : (
-            <div className="text-center text-xs font-bold text-[#98A2C3] py-1">
+            <div
+              className="text-center text-xs font-bold py-1"
+              style={{ color: "var(--text-muted)" }}
+            >
               بانتظار {activePlayerName} ينفذ البطاقة أو يتخطاها...
             </div>
           )}
         </div>
       )}
 
-      {/* Feature 6: Add Custom Truth or Dare Card */}
+      {/* Add Custom Truth or Dare Card */}
       <div className="pt-1 space-y-2.5">
         {customToast && (
-          <div className="rounded-xl py-2 px-3 bg-[#00F0FF]/15 border border-[#00F0FF]/50 text-[#00F0FF] text-xs font-extrabold text-center flex items-center justify-center gap-1.5">
+          <div
+            className="rounded-xl py-2 px-3 border text-xs font-extrabold text-center flex items-center justify-center gap-1.5"
+            style={{
+              background: "var(--p2-soft)",
+              borderColor: "var(--p2-border)",
+              color: "var(--p2)",
+            }}
+          >
             <Check className="w-4 h-4" />
             {customToast}
           </div>
@@ -358,12 +462,20 @@ export default function TruthDareGame({
               playNeonClick();
               setShowAddForm(true);
             }}
-            className="w-full py-2.5 px-4 rounded-2xl bg-[#0E0E1F]/80 border border-dashed border-[#FF007F]/45 text-[#FF007F] text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-[#FF007F]/10 active:scale-[0.98] transition cursor-pointer"
+            className="w-full py-2.5 px-4 rounded-2xl border border-dashed text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-[0.98] transition cursor-pointer"
+            style={{
+              background: "var(--surface-card)",
+              borderColor: "var(--p1-border)",
+              color: "var(--p1)",
+            }}
           >
             <PlusCircle className="w-4 h-4" />
             أضف صراحة أو تحدٍ خاص للغرفة
             {customCards.length > 0 && (
-              <span className="px-1.5 py-0.5 rounded-md bg-[#FF007F]/20 text-[10px] tabular-nums">
+              <span
+                className="px-1.5 py-0.5 rounded-md text-[10px] tabular-nums"
+                style={{ background: "var(--p1-soft)" }}
+              >
                 +{customCards.length}
               </span>
             )}
@@ -374,13 +486,17 @@ export default function TruthDareGame({
             className="cyber-card-pink rounded-2xl p-4 space-y-3"
           >
             <div className="flex items-center justify-between">
-              <span className="text-xs font-black text-[#FF007F]">
+              <span
+                className="text-xs font-black"
+                style={{ color: "var(--p1)" }}
+              >
                 ✨ أضف بطاقتك الخاصة (تندمج تلقائياً مع السحب)
               </span>
               <button
                 type="button"
                 onClick={() => setShowAddForm(false)}
-                className="p-1 rounded-lg text-[#98A2C3] hover:text-white cursor-pointer"
+                className="p-1 rounded-lg cursor-pointer"
+                style={{ color: "var(--text-muted)" }}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -393,11 +509,20 @@ export default function TruthDareGame({
                   playNeonClick();
                   setCustomType("truth");
                 }}
-                className={`py-2 rounded-xl text-xs font-black border transition cursor-pointer ${
+                className="py-2 rounded-xl text-xs font-black border transition cursor-pointer"
+                style={
                   customType === "truth"
-                    ? "bg-[#00F0FF]/20 border-[#00F0FF] text-[#00F0FF]"
-                    : "bg-[#06060E]/80 border-white/15 text-[#98A2C3]"
-                }`}
+                    ? {
+                        background: "var(--p2-soft)",
+                        borderColor: "var(--p2)",
+                        color: "var(--p2)",
+                      }
+                    : {
+                        background: "var(--surface-input)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-muted)",
+                      }
+                }
               >
                 💬 صراحة
               </button>
@@ -408,11 +533,20 @@ export default function TruthDareGame({
                   playNeonClick();
                   setCustomType("dare");
                 }}
-                className={`py-2 rounded-xl text-xs font-black border transition cursor-pointer ${
+                className="py-2 rounded-xl text-xs font-black border transition cursor-pointer"
+                style={
                   customType === "dare"
-                    ? "bg-[#FF007F]/20 border-[#FF007F] text-[#FF007F]"
-                    : "bg-[#06060E]/80 border-white/15 text-[#98A2C3]"
-                }`}
+                    ? {
+                        background: "var(--p1-soft)",
+                        borderColor: "var(--p1)",
+                        color: "var(--p1)",
+                      }
+                    : {
+                        background: "var(--surface-input)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-muted)",
+                      }
+                }
               >
                 🔥 تحدّي
               </button>
@@ -428,13 +562,22 @@ export default function TruthDareGame({
                   ? "اكتب سؤال الصراحة الخاص..."
                   : "اكتب التحدي الخفيف الخاص..."
               }
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#06060E]/90 border border-white/20 text-white placeholder-[#98A2C3]/60 text-sm font-bold resize-none focus:outline-none focus:border-[#00F0FF]"
+              className="w-full px-3.5 py-2.5 rounded-xl border text-sm font-bold resize-none focus:outline-none"
+              style={{
+                background: "var(--surface-input)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
             />
 
             <button
               type="submit"
               disabled={!customText.trim() || addingCustom}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#00F0FF] text-[#06060E] font-black text-sm hover:brightness-110 disabled:opacity-45 active:scale-[0.98] transition cursor-pointer"
+              className="w-full py-2.5 px-4 rounded-xl font-black text-sm hover:brightness-110 disabled:opacity-45 active:scale-[0.98] transition cursor-pointer"
+              style={{
+                background: "var(--p2)",
+                color: "var(--p2-on)",
+              }}
             >
               {addingCustom ? "جاري الحفظ..." : "حفظ البطاقة في الغرفة"}
             </button>

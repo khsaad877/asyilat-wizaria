@@ -12,12 +12,12 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { WOULD_YOU_RATHER_QUESTIONS } from "@/lib/couplesData";
 import {
   addCustomWouldYouRather,
   hostNextSecretVoteRound,
   submitSecretVote,
 } from "@/lib/gameService";
+import { getModeContent, resolveRoomMode } from "@/lib/modeData";
 import {
   playNeonClick,
   playWinFanfare,
@@ -40,16 +40,18 @@ export default function WouldYouRatherGame({
 }: WouldYouRatherGameProps) {
   const [submitting, setSubmitting] = useState(false);
 
-  // Custom question form state
   const [showAddForm, setShowAddForm] = useState(false);
   const [customA, setCustomA] = useState("");
   const [customB, setCustomB] = useState("");
   const [addingCustom, setAddingCustom] = useState(false);
   const [customToast, setCustomToast] = useState<string | null>(null);
 
+  const baseQuestions = getModeContent(
+    resolveRoomMode(room.roomMode)
+  ).wouldYouRather;
   const customList = room.gameState.customWouldYouRather ?? [];
   const combinedDeck = [
-    ...WOULD_YOU_RATHER_QUESTIONS.map((q) => ({
+    ...baseQuestions.map((q) => ({
       ...q,
       addedByName: null as string | null,
     })),
@@ -146,22 +148,39 @@ export default function WouldYouRatherGame({
     <div className="space-y-4">
       {/* Header Badge */}
       <div className="text-center space-y-1.5">
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FCEE0A]/15 border border-[#FCEE0A]/45 text-[#FCEE0A] text-xs font-extrabold">
+        <div
+          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-extrabold"
+          style={{
+            background: "var(--accent-soft)",
+            borderColor: "var(--accent-border)",
+            color: "var(--accent)",
+          }}
+        >
           <Scale className="w-3.5 h-3.5" />
           وش تختار؟ • جولة {(state?.questionIndex ?? 0) + 1} من{" "}
           {combinedDeck.length}
         </div>
         {item.addedByName && (
           <div className="flex justify-center">
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FF007F]/15 border border-[#FF007F]/50 text-[#FF007F] text-[11px] font-extrabold">
+            <span
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-extrabold"
+              style={{
+                background: "var(--p1-soft)",
+                borderColor: "var(--p1-border)",
+                color: "var(--p1)",
+              }}
+            >
               <Sparkles className="w-3 h-3" />
               سؤال خاص من {item.addedByName}
             </span>
           </div>
         )}
         {!bothRevealed && (
-          <p className="flex items-center justify-center gap-1.5 text-xs text-[#98A2C3]">
-            <EyeOff className="w-3.5 h-3.5 text-[#00F0FF]" />
+          <p
+            className="flex items-center justify-center gap-1.5 text-xs"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <EyeOff className="w-3.5 h-3.5" style={{ color: "var(--p2)" }} />
             اختيارك سري ولن يظهر للطرف الآخر إلا بعد اختياركما معاً
           </p>
         )}
@@ -169,12 +188,19 @@ export default function WouldYouRatherGame({
 
       {/* Partner voted prompt */}
       {!bothRevealed && myAnswer === null && otherAnswered && (
-        <div className="text-center text-xs font-extrabold text-[#FCEE0A] bg-[#FCEE0A]/10 border border-[#FCEE0A]/35 rounded-xl py-2 px-3 animate-pulse">
+        <div
+          className="text-center text-xs font-extrabold border rounded-xl py-2 px-3 animate-pulse"
+          style={{
+            background: "var(--accent-soft)",
+            borderColor: "var(--accent-border)",
+            color: "var(--accent)",
+          }}
+        >
           الطرف الآخر اختار سراً 🔒 — اختر بطاقتك الآن!
         </div>
       )}
 
-      {/* Option A & Option B Neon Cards */}
+      {/* Option A & Option B Cards */}
       <div className="space-y-3">
         {(
           [
@@ -183,14 +209,18 @@ export default function WouldYouRatherGame({
               label: "الخيار الأول",
               text: item.optionA,
               cardStyle: "cyber-card-pink",
-              badgeCls: "bg-[#FF007F]/15 text-[#FF007F] border-[#FF007F]/45",
+              toneColor: "var(--p1)",
+              toneSoft: "var(--p1-soft)",
+              toneBorder: "var(--p1-border)",
             },
             {
               key: "B" as const,
               label: "الخيار الثاني",
               text: item.optionB,
               cardStyle: "cyber-card",
-              badgeCls: "bg-[#00F0FF]/15 text-[#00F0FF] border-[#00F0FF]/45",
+              toneColor: "var(--p2)",
+              toneSoft: "var(--p2-soft)",
+              toneBorder: "var(--p2-border)",
             },
           ] as const
         ).map((opt) => {
@@ -205,47 +235,76 @@ export default function WouldYouRatherGame({
               type="button"
               disabled={!clickable}
               onClick={() => handleChoose(opt.key)}
+              style={
+                isMySelected && !bothRevealed
+                  ? { boxShadow: "0 0 0 2px var(--accent), 0 0 20px var(--accent-glow)" }
+                  : undefined
+              }
               className={`w-full text-right rounded-3xl p-5 transition-all duration-200 relative ${
                 opt.cardStyle
               } ${
                 clickable
                   ? "hover:scale-[1.01] active:scale-[0.98] cursor-pointer"
                   : "cursor-default"
-              } ${
-                isMySelected && !bothRevealed
-                  ? "ring-2 ring-[#FCEE0A] shadow-[0_0_24px_rgba(252,238,10,0.22)]"
-                  : ""
               }`}
             >
               <div className="flex items-center justify-between gap-2 mb-2">
                 <span
-                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ${opt.badgeCls}`}
+                  className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border"
+                  style={{
+                    background: opt.toneSoft,
+                    borderColor: opt.toneBorder,
+                    color: opt.toneColor,
+                  }}
                 >
                   {opt.label}
                 </span>
 
                 {isMySelected && !bothRevealed && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#FCEE0A]">
+                  <span
+                    className="inline-flex items-center gap-1 text-[11px] font-extrabold"
+                    style={{ color: "var(--accent)" }}
+                  >
                     <Lock className="w-3.5 h-3.5" />
                     اختيارك السري
                   </span>
                 )}
               </div>
 
-              <p className="text-lg font-black text-white leading-relaxed">
+              <p
+                className="text-lg font-black leading-relaxed"
+                style={{ color: "var(--text-primary)" }}
+              >
                 {opt.text}
               </p>
 
-              {/* Revealed voter tags — STRICTLY only shown when bothRevealed is true */}
+              {/* Revealed voter tags */}
               {bothRevealed && (p1PickedThis || p2PickedThis) && (
-                <div className="mt-3 pt-3 border-t border-white/10 flex flex-wrap gap-2">
+                <div
+                  className="mt-3 pt-3 border-t flex flex-wrap gap-2"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
                   {p1PickedThis && (
-                    <span className="px-3 py-1 rounded-full text-xs font-extrabold bg-[#FF007F]/20 border border-[#FF007F]/60 text-[#FF007F]">
+                    <span
+                      className="px-3 py-1 rounded-full text-xs font-extrabold border"
+                      style={{
+                        background: "var(--p1-soft)",
+                        borderColor: "var(--p1-border)",
+                        color: "var(--p1)",
+                      }}
+                    >
                       ✓ {hostName}
                     </span>
                   )}
                   {p2PickedThis && (
-                    <span className="px-3 py-1 rounded-full text-xs font-extrabold bg-[#00F0FF]/20 border border-[#00F0FF]/60 text-[#00F0FF]">
+                    <span
+                      className="px-3 py-1 rounded-full text-xs font-extrabold border"
+                      style={{
+                        background: "var(--p2-soft)",
+                        borderColor: "var(--p2-border)",
+                        color: "var(--p2)",
+                      }}
+                    >
                       ✓ {guestName}
                     </span>
                   )}
@@ -258,7 +317,10 @@ export default function WouldYouRatherGame({
 
       {/* Waiting indicator after voting */}
       {myAnswer !== null && !bothRevealed && (
-        <div className="cyber-card-yellow rounded-2xl p-3.5 text-center text-xs font-bold text-[#FCEE0A]">
+        <div
+          className="cyber-card-yellow rounded-2xl p-3.5 text-center text-xs font-bold"
+          style={{ color: "var(--accent)" }}
+        >
           🔒 تم تسجيل اختيارك سراً — بانتظار اختيار الطرف الآخر...
         </div>
       )}
@@ -268,10 +330,21 @@ export default function WouldYouRatherGame({
         <div className="space-y-3">
           <div
             className={`rounded-2xl p-4 text-center border font-black ${
-              isMatched
-                ? "bg-[#FCEE0A]/15 border-[#FCEE0A]/65 text-[#FCEE0A] glow-yellow"
-                : "bg-[#0E0E1F]/90 border-white/20 text-[#F5F7FF]"
+              isMatched ? "glow-yellow" : ""
             }`}
+            style={
+              isMatched
+                ? {
+                    background: "var(--accent-soft)",
+                    borderColor: "var(--accent-border)",
+                    color: "var(--accent)",
+                  }
+                : {
+                    background: "var(--surface-card)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }
+            }
           >
             {isMatched ? (
               <span className="inline-flex items-center gap-2 text-base">
@@ -288,23 +361,37 @@ export default function WouldYouRatherGame({
               type="button"
               disabled={submitting}
               onClick={handleNext}
-              className="w-full py-3.5 px-4 rounded-2xl bg-[#00F0FF] text-[#06060E] font-black text-base flex items-center justify-center gap-2 glow-cyan hover:brightness-110 active:scale-[0.98] transition cursor-pointer"
+              className="w-full py-3.5 px-4 rounded-2xl font-black text-base flex items-center justify-center gap-2 glow-cyan hover:brightness-110 active:scale-[0.98] transition cursor-pointer"
+              style={{
+                background: "var(--p2)",
+                color: "var(--p2-on)",
+              }}
             >
               الخيار التالي
               <ArrowLeft className="w-5 h-5" />
             </button>
           ) : (
-            <div className="text-center text-xs text-[#98A2C3] py-1">
+            <div
+              className="text-center text-xs py-1"
+              style={{ color: "var(--text-muted)" }}
+            >
               بانتظار المضيف ينتقل للسؤال التالي...
             </div>
           )}
         </div>
       )}
 
-      {/* Feature 6: Add Custom Would You Rather Question */}
+      {/* Add Custom Would You Rather Question */}
       <div className="pt-1 space-y-2.5">
         {customToast && (
-          <div className="rounded-xl py-2 px-3 bg-[#00F0FF]/15 border border-[#00F0FF]/50 text-[#00F0FF] text-xs font-extrabold text-center flex items-center justify-center gap-1.5">
+          <div
+            className="rounded-xl py-2 px-3 border text-xs font-extrabold text-center flex items-center justify-center gap-1.5"
+            style={{
+              background: "var(--p2-soft)",
+              borderColor: "var(--p2-border)",
+              color: "var(--p2)",
+            }}
+          >
             <Check className="w-4 h-4" />
             {customToast}
           </div>
@@ -317,12 +404,20 @@ export default function WouldYouRatherGame({
               playNeonClick();
               setShowAddForm(true);
             }}
-            className="w-full py-2.5 px-4 rounded-2xl bg-[#0E0E1F]/80 border border-dashed border-[#FCEE0A]/45 text-[#FCEE0A] text-xs font-extrabold flex items-center justify-center gap-1.5 hover:bg-[#FCEE0A]/10 active:scale-[0.98] transition cursor-pointer"
+            className="w-full py-2.5 px-4 rounded-2xl border border-dashed text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-[0.98] transition cursor-pointer"
+            style={{
+              background: "var(--surface-card)",
+              borderColor: "var(--accent-border)",
+              color: "var(--accent)",
+            }}
           >
             <PlusCircle className="w-4 h-4" />
             أضف سؤال «وش تختار؟» خاص للغرفة
             {customList.length > 0 && (
-              <span className="px-1.5 py-0.5 rounded-md bg-[#FCEE0A]/20 text-[10px] tabular-nums">
+              <span
+                className="px-1.5 py-0.5 rounded-md text-[10px] tabular-nums"
+                style={{ background: "var(--accent-soft)" }}
+              >
                 +{customList.length}
               </span>
             )}
@@ -333,13 +428,17 @@ export default function WouldYouRatherGame({
             className="cyber-card-yellow rounded-2xl p-4 space-y-3"
           >
             <div className="flex items-center justify-between">
-              <span className="text-xs font-black text-[#FCEE0A]">
+              <span
+                className="text-xs font-black"
+                style={{ color: "var(--accent)" }}
+              >
                 ✨ أضف خيارين خاصين (تُحفظ في الغرفة)
               </span>
               <button
                 type="button"
                 onClick={() => setShowAddForm(false)}
-                className="p-1 rounded-lg text-[#98A2C3] hover:text-white cursor-pointer"
+                className="p-1 rounded-lg cursor-pointer"
+                style={{ color: "var(--text-muted)" }}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -351,7 +450,12 @@ export default function WouldYouRatherGame({
               value={customA}
               onChange={(e) => setCustomA(e.target.value)}
               placeholder="الخيار الأول..."
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#06060E]/90 border border-[#FF007F]/45 text-white placeholder-[#98A2C3]/60 text-sm font-bold focus:outline-none focus:border-[#FF007F]"
+              className="w-full px-3.5 py-2.5 rounded-xl border text-sm font-bold focus:outline-none"
+              style={{
+                background: "var(--surface-input)",
+                borderColor: "var(--p1-border)",
+                color: "var(--text-primary)",
+              }}
             />
 
             <input
@@ -360,13 +464,22 @@ export default function WouldYouRatherGame({
               value={customB}
               onChange={(e) => setCustomB(e.target.value)}
               placeholder="الخيار الثاني..."
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#06060E]/90 border border-[#00F0FF]/45 text-white placeholder-[#98A2C3]/60 text-sm font-bold focus:outline-none focus:border-[#00F0FF]"
+              className="w-full px-3.5 py-2.5 rounded-xl border text-sm font-bold focus:outline-none"
+              style={{
+                background: "var(--surface-input)",
+                borderColor: "var(--p2-border)",
+                color: "var(--text-primary)",
+              }}
             />
 
             <button
               type="submit"
               disabled={!customA.trim() || !customB.trim() || addingCustom}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#FCEE0A] text-[#06060E] font-black text-sm hover:brightness-110 disabled:opacity-45 active:scale-[0.98] transition cursor-pointer"
+              className="w-full py-2.5 px-4 rounded-xl font-black text-sm hover:brightness-110 disabled:opacity-45 active:scale-[0.98] transition cursor-pointer"
+              style={{
+                background: "var(--accent)",
+                color: "var(--accent-on)",
+              }}
             >
               {addingCustom ? "جاري الإضافة..." : "حفظ وإدخال السؤال في الدور"}
             </button>

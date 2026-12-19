@@ -25,6 +25,7 @@ import { GAMES_CATALOG } from "@/lib/couplesData";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import {
   checkRoomAccess,
+  getRoomModePreview,
   hostResetCurrentGame,
   hostReturnToMenu,
   hostSelectGame,
@@ -33,13 +34,21 @@ import {
   subscribeToPlayers,
   subscribeToRoom,
 } from "@/lib/gameService";
+import { resolveRoomMode } from "@/lib/modeData";
 import { loadRoomSession, saveRoomSession } from "@/lib/session";
 import {
   playNeonClick,
   playTurnChime,
   triggerHaptic,
 } from "@/lib/soundEffects";
-import type { GameMode, PlayerDoc, PlayerId, RoomDoc } from "@/lib/types";
+import { useModeTheme } from "@/lib/themes";
+import type {
+  GameMode,
+  PlayerDoc,
+  PlayerId,
+  RoomDoc,
+  RoomMode,
+} from "@/lib/types";
 
 interface RoomClientProps {
   rawCode: string;
@@ -48,7 +57,7 @@ interface RoomClientProps {
 type AccessPhase =
   | { kind: "loading" }
   | { kind: "blocked"; title: string; message: string }
-  | { kind: "quick_join"; hostName: string }
+  | { kind: "quick_join"; hostName: string; roomMode: RoomMode }
   | { kind: "authorized"; role: PlayerId; name: string };
 
 export default function RoomClient({ rawCode }: RoomClientProps) {
@@ -69,6 +78,15 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
   const [hostActionBusy, setHostActionBusy] = useState(false);
 
   const prevTurnKeyRef = useRef<string | null>(null);
+
+  const activeRoomMode: RoomMode = room
+    ? resolveRoomMode(room.roomMode)
+    : phase.kind === "quick_join"
+      ? phase.roomMode
+      : "couples";
+
+  // Automatically applies the room's mode theme to <html> for both Host & Guest
+  useModeTheme(activeRoomMode);
 
   // Step 1: Verify room access & restore saved localStorage session on mount / refresh
   useEffect(() => {
@@ -116,10 +134,14 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
             message: access.message,
           });
         } else if (access.status === "can_join_as_guest") {
-          setPhase({
-            kind: "quick_join",
-            hostName: access.hostName,
-          });
+          const previewMode = (await getRoomModePreview(roomCode)) ?? "couples";
+          if (!cancelled) {
+            setPhase({
+              kind: "quick_join",
+              hostName: access.hostName,
+              roomMode: previewMode,
+            });
+          }
         } else {
           saveRoomSession(roomCode, access.role, access.name);
           setPhase({
@@ -190,7 +212,7 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
     };
   }, [phase.kind, roomCode]);
 
-  // Feature 2: Haptic + Turn chime when it becomes this player's turn in turn-based games
+  // Turn chime & haptic when it becomes this player's turn
   useEffect(() => {
     if (phase.kind !== "authorized" || !room || room.status !== "active") return;
     const isTurnBased =
@@ -261,7 +283,7 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
     triggerHaptic("tap");
     setBusyMode(mode);
     try {
-      await hostSelectGame(roomCode, mode, room.gameState);
+      await hostSelectGame(roomCode, mode, room.gameState, activeRoomMode);
     } finally {
       setBusyMode(null);
     }
@@ -295,7 +317,12 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
     triggerHaptic("tap");
     setHostActionBusy(true);
     try {
-      await hostResetCurrentGame(roomCode, room.mode, room.gameState);
+      await hostResetCurrentGame(
+        roomCode,
+        room.mode,
+        room.gameState,
+        activeRoomMode
+      );
     } finally {
       setHostActionBusy(false);
     }
@@ -305,8 +332,17 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
   if (phase.kind === "loading" || (phase.kind === "authorized" && !room)) {
     return (
       <main className="flex-1 flex flex-col items-center justify-center px-4 py-16 text-center space-y-4">
-        <div className="w-14 h-14 rounded-2xl border-2 border-[#00F0FF]/50 border-t-[#FF007F] animate-spin shadow-[0_0_24px_rgba(0,240,255,0.28)]" />
-        <p className="text-sm font-bold text-[#98A2C3]">
+        <div
+          className="w-14 h-14 rounded-2xl border-2 animate-spin"
+          style={{
+            borderColor: "var(--p2-border)",
+            borderTopColor: "var(--p1)",
+          }}
+        />
+        <p
+          className="text-sm font-bold"
+          style={{ color: "var(--text-muted)" }}
+        >
           جاري الاتصال بالغرفة {roomCode || "..."} لحظياً...
         </p>
       </main>
@@ -318,18 +354,37 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
     return (
       <main className="flex-1 max-w-md mx-auto w-full px-4 py-12 flex flex-col items-center justify-center">
         <div className="cyber-card-pink rounded-3xl p-6 w-full text-center space-y-5">
-          <div className="w-16 h-16 mx-auto rounded-2xl bg-[#FF007F]/15 border border-[#FF007F]/50 flex items-center justify-center text-[#FF007F]">
+          <div
+            className="w-16 h-16 mx-auto rounded-2xl border flex items-center justify-center"
+            style={{
+              background: "var(--p1-soft)",
+              borderColor: "var(--p1-border)",
+              color: "var(--p1)",
+            }}
+          >
             <AlertOctagon className="w-8 h-8" />
           </div>
           <div className="space-y-1.5">
-            <h1 className="text-xl font-black text-white">{phase.title}</h1>
-            <p className="text-sm font-bold text-[#FF007F] leading-relaxed">
+            <h1
+              className="text-xl font-black"
+              style={{ color: "var(--text-primary)" }}
+            >
+              {phase.title}
+            </h1>
+            <p
+              className="text-sm font-bold leading-relaxed"
+              style={{ color: "var(--p1)" }}
+            >
               {phase.message}
             </p>
           </div>
           <Link
             href="/"
-            className="w-full py-3.5 px-4 rounded-2xl bg-[#00F0FF] text-[#06060E] font-black text-sm inline-flex items-center justify-center gap-2 glow-cyan hover:brightness-110 transition"
+            className="w-full py-3.5 px-4 rounded-2xl font-black text-sm inline-flex items-center justify-center gap-2 glow-cyan hover:brightness-110 transition"
+            style={{
+              background: "var(--p2)",
+              color: "var(--p2-on)",
+            }}
           >
             <ArrowRight className="w-4 h-4" />
             العودة للصفحة الرئيسية
@@ -343,26 +398,39 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
   if (phase.kind === "quick_join") {
     return (
       <main className="flex-1 max-w-md mx-auto w-full px-4 py-10 flex flex-col justify-center space-y-6">
-        <CyberLogo size="md" showSubtitle={false} />
+        <CyberLogo size="md" showSubtitle={false} mode={phase.roomMode} />
 
         <form
           onSubmit={handleQuickGuestJoin}
           className="cyber-card rounded-3xl p-6 space-y-5"
         >
           <div className="text-center space-y-1.5">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FCEE0A]/15 border border-[#FCEE0A]/45 text-[#FCEE0A] text-xs font-extrabold tabular-nums">
+            <div
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-extrabold tabular-nums"
+              style={{
+                background: "var(--accent-soft)",
+                borderColor: "var(--accent-border)",
+                color: "var(--accent)",
+              }}
+            >
               غرفة رقم {roomCode}
             </div>
-            <h2 className="text-xl font-black text-white">
+            <h2
+              className="text-xl font-black"
+              style={{ color: "var(--text-primary)" }}
+            >
               {phase.hostName} ينتظرك بالداخل! ⚡
             </h2>
-            <p className="text-xs text-[#98A2C3]">
+            <p className="text-xs" style={{ color: "var(--text-muted)" }}>
               اكتب اسمك للانضمام فوراً كضيف (P2)
             </p>
           </div>
 
           <div className="relative">
-            <UserRound className="w-4 h-4 text-[#00F0FF] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <UserRound
+              className="w-4 h-4 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              style={{ color: "var(--p2)" }}
+            />
             <input
               type="text"
               maxLength={24}
@@ -370,12 +438,24 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
               value={quickGuestName}
               onChange={(e) => setQuickGuestName(e.target.value)}
               placeholder="اكتب اسمك هنا..."
-              className="w-full pr-10 pl-4 py-3.5 rounded-2xl bg-[#06060E]/90 border border-[#00F0FF]/45 text-white placeholder-[#98A2C3]/60 font-bold text-base focus:outline-none focus:border-[#00F0FF] transition"
+              className="w-full pr-10 pl-4 py-3.5 rounded-2xl border font-bold text-base focus:outline-none transition"
+              style={{
+                background: "var(--surface-input)",
+                borderColor: "var(--p2-border)",
+                color: "var(--text-primary)",
+              }}
             />
           </div>
 
           {quickJoinError && (
-            <div className="rounded-xl p-3 bg-[#FF007F]/15 border border-[#FF007F]/60 text-[#FF007F] text-xs font-extrabold text-center">
+            <div
+              className="rounded-xl p-3 border text-xs font-extrabold text-center"
+              style={{
+                background: "var(--p1-soft)",
+                borderColor: "var(--p1-border)",
+                color: "var(--p1)",
+              }}
+            >
               {quickJoinError}
             </div>
           )}
@@ -383,7 +463,11 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
           <button
             type="submit"
             disabled={quickJoining}
-            className="w-full py-3.5 px-4 rounded-2xl bg-[#00F0FF] text-[#06060E] font-black text-base flex items-center justify-center gap-2 glow-cyan hover:brightness-110 disabled:opacity-60 active:scale-[0.98] transition cursor-pointer"
+            className="w-full py-3.5 px-4 rounded-2xl font-black text-base flex items-center justify-center gap-2 glow-cyan hover:brightness-110 disabled:opacity-60 active:scale-[0.98] transition cursor-pointer"
+            style={{
+              background: "var(--p2)",
+              color: "var(--p2-on)",
+            }}
           >
             <Sparkles className="w-5 h-5" />
             {quickJoining ? "جاري الدخول..." : "انضمام كضيف الآن"}
@@ -391,7 +475,8 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
 
           <Link
             href="/"
-            className="block text-center text-xs font-bold text-[#98A2C3] hover:text-white transition"
+            className="block text-center text-xs font-bold transition"
+            style={{ color: "var(--text-muted)" }}
           >
             العودة للصفحة الرئيسية
           </Link>
@@ -422,6 +507,7 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
           <WaitingLobby
             roomCode={activeRoom.guestCode || roomCode}
             hostName={players.p1?.name || activeRoom.hostName}
+            roomMode={activeRoomMode}
           />
         </main>
       ) : (
@@ -430,10 +516,16 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
           {activeRoom.mode !== "menu" && (
             <div className="flex items-center justify-between gap-2 pb-1">
               <div className="min-w-0">
-                <span className="text-[11px] font-bold text-[#98A2C3]">
+                <span
+                  className="text-[11px] font-bold"
+                  style={{ color: "var(--text-muted)" }}
+                >
                   اللعبة الجارية
                 </span>
-                <h1 className="text-lg font-black text-white truncate">
+                <h1
+                  className="text-lg font-black truncate"
+                  style={{ color: "var(--text-primary)" }}
+                >
                   {currentGameMeta?.title ?? "تحدي وزاري"}
                 </h1>
               </div>
@@ -445,7 +537,12 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
                     type="button"
                     disabled={hostActionBusy}
                     onClick={handleResetGame}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0E0E1F] border border-[#FCEE0A]/45 text-[#FCEE0A] text-xs font-extrabold hover:bg-[#FCEE0A]/15 active:scale-95 transition cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-extrabold active:scale-95 transition cursor-pointer"
+                    style={{
+                      background: "var(--surface-card)",
+                      borderColor: "var(--accent-border)",
+                      color: "var(--accent)",
+                    }}
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     إعادة الجولة
@@ -455,7 +552,12 @@ export default function RoomClient({ rawCode }: RoomClientProps) {
                     type="button"
                     disabled={hostActionBusy}
                     onClick={handleReturnToMenu}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FF007F]/15 border border-[#FF007F]/55 text-[#FF007F] text-xs font-extrabold hover:bg-[#FF007F]/25 active:scale-95 transition cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-extrabold active:scale-95 transition cursor-pointer"
+                    style={{
+                      background: "var(--p1-soft)",
+                      borderColor: "var(--p1-border)",
+                      color: "var(--p1)",
+                    }}
                   >
                     <LayoutGrid className="w-3.5 h-3.5" />
                     القائمة
